@@ -1,0 +1,15 @@
+.dotnet/
+.dotnet-home/
+.nuget/
+.appdata/
+.tools/
+**/bin/
+**/obj/
+.vs/
+artifacts/
+installer/Output/
+*.user
+*.suo
+
+# Local Claude Code settings and worktrees
+.claude/
