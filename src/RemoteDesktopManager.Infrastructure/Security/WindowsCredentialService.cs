@@ -14,7 +14,11 @@ public sealed class WindowsCredentialService : ICredentialService
 
     public bool IsSupported => OperatingSystem.IsWindows();
 
-    public Task<bool> ExistsAsync(Guid profileId) => Task.FromResult(Read(AppTarget(profileId)) is not null);
+    public Task<bool> ExistsAsync(Guid profileId)
+    {
+        using var credential = Read(AppTarget(profileId));
+        return Task.FromResult(credential is not null);
+    }
 
     public Task SaveAsync(Guid profileId, string username, string password)
     {
@@ -26,42 +30,57 @@ public sealed class WindowsCredentialService : ICredentialService
 
     public Task<bool> ActivateForEndpointAsync(Guid profileId, string host, int port)
     {
-        var credential = Read(AppTarget(profileId));
+        using var credential = Read(AppTarget(profileId));
         if (credential is null) return Task.FromResult(false);
         var endpoint = EndpointFormatter.CredentialTarget(new RemoteProfile { Host = host, Port = port });
-        Write(endpoint, credential.Value.Username, credential.Value.Password);
+        Write(endpoint, credential.Username, credential.Password);
         return Task.FromResult(true);
+    }
+
+    public Task RevokeEndpointAsync(Guid profileId, string host, int port)
+    {
+        RevokeMatchingEndpoint(profileId, host, port);
+        return Task.CompletedTask;
     }
 
     public Task ClearAsync(Guid profileId, string host, int port)
     {
-        var appCredential = Read(AppTarget(profileId));
-        var endpointTarget = EndpointFormatter.CredentialTarget(new RemoteProfile { Host = host, Port = port });
-        var activeCredential = Read(endpointTarget);
-        if (appCredential is not null && activeCredential is not null &&
-            string.Equals(appCredential.Value.Username, activeCredential.Value.Username, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(appCredential.Value.Password, activeCredential.Value.Password, StringComparison.Ordinal))
-            Delete(endpointTarget);
+        RevokeMatchingEndpoint(profileId, host, port);
         Delete(AppTarget(profileId));
         return Task.CompletedTask;
     }
 
+    // 仅当端点上的 TERMSRV 凭据确实来自本应用（用户名与密码都匹配）时才删除，避免误删用户在
+    // mstsc 中手工保存的凭据，或另一同地址连接刚写入的凭据。
+    private static void RevokeMatchingEndpoint(Guid profileId, string host, int port)
+    {
+        using var app = Read(AppTarget(profileId));
+        var endpointTarget = EndpointFormatter.CredentialTarget(new RemoteProfile { Host = host, Port = port });
+        using var active = Read(endpointTarget);
+        if (app is not null && active is not null &&
+            string.Equals(app.Username, active.Username, StringComparison.OrdinalIgnoreCase) &&
+            app.Password.AsSpan().SequenceEqual(active.Password))
+            Delete(endpointTarget);
+    }
+
     private static string AppTarget(Guid profileId) => $"RemoteDesktopManager/{profileId:D}";
 
-    private static void Write(string target, string username, string password)
+    private static void Write(string target, string username, ReadOnlySpan<char> password)
     {
         EnsureWindows();
-        var bytes = Encoding.Unicode.GetBytes(password);
-        if (bytes.Length > 512) throw new ArgumentException("密码过长，无法写入 Windows 凭据管理器。");
-        var blob = Marshal.AllocCoTaskMem(bytes.Length);
+        var byteCount = password.Length * 2;
+        if (byteCount > 512) throw new ArgumentException("密码过长，无法写入 Windows 凭据管理器。");
+        var bytes = byteCount == 0 ? Array.Empty<byte>() : new byte[byteCount];
+        if (byteCount > 0) Encoding.Unicode.GetBytes(password, bytes);
+        var blob = Marshal.AllocCoTaskMem(byteCount);
         try
         {
-            Marshal.Copy(bytes, 0, blob, bytes.Length);
+            if (byteCount > 0) Marshal.Copy(bytes, 0, blob, byteCount);
             var credential = new NativeCredential
             {
                 Type = CredTypeGeneric,
                 TargetName = target,
-                CredentialBlobSize = (uint)bytes.Length,
+                CredentialBlobSize = (uint)byteCount,
                 CredentialBlob = blob,
                 Persist = CredPersistLocalMachine,
                 UserName = username
@@ -70,16 +89,13 @@ public sealed class WindowsCredentialService : ICredentialService
         }
         finally
         {
-            if (bytes.Length > 0)
-            {
-                for (var i = 0; i < bytes.Length; i++) Marshal.WriteByte(blob, i, 0);
-            }
+            for (var i = 0; i < byteCount; i++) Marshal.WriteByte(blob, i, 0);
             Marshal.FreeCoTaskMem(blob);
             Array.Clear(bytes);
         }
     }
 
-    private static (string Username, string Password)? Read(string target)
+    private static Credential? Read(string target)
     {
         EnsureWindows();
         if (!CredRead(target, CredTypeGeneric, 0, out var pointer))
@@ -92,10 +108,21 @@ public sealed class WindowsCredentialService : ICredentialService
         try
         {
             var credential = Marshal.PtrToStructure<NativeCredential>(pointer);
-            var password = credential.CredentialBlobSize == 0
-                ? string.Empty
-                : Marshal.PtrToStringUni(credential.CredentialBlob, checked((int)credential.CredentialBlobSize / 2)) ?? string.Empty;
-            return (credential.UserName ?? string.Empty, password);
+            var byteCount = checked((int)credential.CredentialBlobSize);
+            char[] password;
+            if (byteCount == 0)
+            {
+                password = [];
+            }
+            else
+            {
+                var bytes = new byte[byteCount];
+                Marshal.Copy(credential.CredentialBlob, bytes, 0, byteCount);
+                password = new char[byteCount / 2];
+                Buffer.BlockCopy(bytes, 0, password, 0, byteCount);
+                Array.Clear(bytes);
+            }
+            return new Credential(credential.UserName ?? string.Empty, password);
         }
         finally
         {
@@ -112,6 +139,14 @@ public sealed class WindowsCredentialService : ICredentialService
             var error = Marshal.GetLastWin32Error();
             if (error != notFound) throw new Win32Exception(error, "无法删除 Windows 凭据。");
         }
+    }
+
+    // 承载读出的凭据；释放时清零内存中的明文密码，缩短其可被读取的窗口。
+    private sealed class Credential(string username, char[] password) : IDisposable
+    {
+        public string Username { get; } = username;
+        public char[] Password { get; } = password;
+        public void Dispose() => Array.Clear(Password);
     }
 
     private static void EnsureWindows()

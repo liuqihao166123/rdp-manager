@@ -30,14 +30,49 @@ public sealed class JsonProfileStoreTests
     }
 
     [Fact]
-    public async Task Load_RejectsUnknownSchema()
+    public async Task Load_QuarantinesCorruptFileAndStartsEmpty()
     {
-        var path = Path.GetTempFileName();
+        var directory = Path.Combine(Path.GetTempPath(), "RdpManagerTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "profiles.json");
         try
         {
-            await File.WriteAllTextAsync(path, "{\"schemaVersion\":99}");
-            await Assert.ThrowsAsync<InvalidDataException>(() => new JsonProfileStore(path).LoadAsync());
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(path, "{ this is not valid json");
+            var store = new JsonProfileStore(path);
+
+            var loaded = await store.LoadAsync();
+
+            Assert.Empty(loaded.Profiles);
+            Assert.NotNull(store.LastRecoveryNotice);
+            Assert.False(File.Exists(path)); // 原文件已被挪走
+            Assert.NotEmpty(Directory.GetFiles(directory, "*.corrupt-*.json"));
         }
-        finally { File.Delete(path); }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Load_QuarantinesUnknownSchema()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "RdpManagerTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "profiles.json");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(path, "{\"schemaVersion\":99}");
+            var store = new JsonProfileStore(path);
+
+            var loaded = await store.LoadAsync();
+
+            Assert.Empty(loaded.Profiles);
+            Assert.NotNull(store.LastRecoveryNotice);
+            Assert.NotEmpty(Directory.GetFiles(directory, "*.corrupt-*.json"));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
     }
 }

@@ -34,7 +34,7 @@ public sealed class RdpConnectionLauncher(IRdpFileCodec codec, ICredentialServic
         try
         {
             var process = processRunner.Start(info) ?? throw new InvalidOperationException("无法启动远程桌面连接。");
-            _ = DeleteWhenExitedAsync(process, path);
+            _ = CleanupWhenExitedAsync(process, path, profile.Id, profile.Host, profile.Port);
         }
         catch
         {
@@ -43,7 +43,7 @@ public sealed class RdpConnectionLauncher(IRdpFileCodec codec, ICredentialServic
         }
     }
 
-    private static async Task DeleteWhenExitedAsync(Process process, string path)
+    private async Task CleanupWhenExitedAsync(Process process, string path, Guid profileId, string host, int port)
     {
         try
         {
@@ -53,6 +53,11 @@ public sealed class RdpConnectionLauncher(IRdpFileCodec codec, ICredentialServic
         }
         catch { /* 下次启动时清理 */ }
         finally { process.Dispose(); }
+
+        // 连接结束后撤销为免密登录临时写入的 TERMSRV 凭据，不让密码等价物长期驻留凭据管理器。
+        // 应用自有的凭据副本保留，下次连接会重新激活。
+        try { await credentials.RevokeEndpointAsync(profileId, host, port); }
+        catch { /* 端点凭据可能已被清理或用户已删除，忽略 */ }
     }
 
     private static void CleanupOldFiles(string directory)

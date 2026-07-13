@@ -153,6 +153,15 @@
                     <Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="8" Padding="11,9" Margin="0,0,0,8">
                         <TextBlock Text="提示：双击连接可直接打开远程桌面，按 F5 刷新全部状态。" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                     </Border>
+                    <Button Style="{StaticResource SidebarUtilityButton}" Click="ToggleAutoRefresh_OnClick" ToolTip="开启或关闭后台自动检测在线状态">
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <Border Width="22" Height="22" CornerRadius="6" Background="{DynamicResource SurfaceBrush}" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE72C;" Style="{StaticResource FluentIcon}" FontSize="13" HorizontalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Grid.Column="1" Text="{Binding AutoRefreshLabel}" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" Text="›" FontSize="19" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Button>
                     <Button Style="{StaticResource SidebarUtilityButton}" Click="ToggleTheme_OnClick" ToolTip="切换明暗主题">
                         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <Border Width="22" Height="22" CornerRadius="6" Background="{DynamicResource SurfaceBrush}" VerticalAlignment="Center">

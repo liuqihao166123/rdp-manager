@@ -27,6 +27,12 @@ public partial class MainWindow : Window
         await RunAsync(_viewModel.InitializeAsync, "加载配置失败");
     }
 
+    protected override void OnClosed(EventArgs e)
+    {
+        _viewModel.CancelBackgroundWork();
+        base.OnClosed(e);
+    }
+
     private async void NewProfile_OnClick(object sender, RoutedEventArgs e) => await OpenEditorAsync(null);
     private async void EditRow_OnClick(object sender, RoutedEventArgs e) => await OpenEditorAsync((sender as Button)?.Tag as ProfileRowViewModel);
     private async void ProfilesGrid_OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -83,6 +89,8 @@ public partial class MainWindow : Window
     }
 
     private void ToggleTheme_OnClick(object sender, RoutedEventArgs e) => App.ApplyTheme(!App.IsDark);
+
+    private async void ToggleAutoRefresh_OnClick(object sender, RoutedEventArgs e) => await RunAsync(_viewModel.ToggleAutoRefreshAsync, "切换自动刷新失败");
 
     private async void Import_OnClick(object sender, RoutedEventArgs e)
     {

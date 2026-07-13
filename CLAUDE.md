@@ -43,12 +43,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer\RemoteDesktopManager.iss
 ```
 
-未配置独立的 linter。`Directory.Build.props` 启用了 `TreatWarningsAsErrors`、`Nullable`（各项目）和 `LangVersion=latest`；构建即是编译诊断门槛。可用 `dotnet format RemoteDesktopManager.sln --no-restore --verify-no-changes` 检查格式，但截至本文件创建时它会报告已有的空格格式问题（`AssemblyInfo.cs` 和 `MainWindow.xaml.cs`），与当前改动无关。
+未配置独立的 linter。`Directory.Build.props` 启用了 `TreatWarningsAsErrors` 和 `LangVersion=latest`，各生产/测试项目单独启用 `Nullable`；构建即是编译诊断门槛。可用 `dotnet format RemoteDesktopManager.sln --no-restore --verify-no-changes` 检查格式，但截至本文件创建时它会报告已有的空格格式问题（`AssemblyInfo.cs` 和 `MainWindow.xaml.cs`），与当前改动无关。
+
+CI（`.github/workflows/ci.yml`）在 `windows-latest` 上对 `main` 的 push/PR 运行 `.\scripts\build.ps1 -Configuration Debug`，即恢复、构建并执行全部测试。提交前本地跑同一脚本即可复现 CI 结果。
 
 ## 领域与平台约束
 
 - 端点格式化、IPv6 方括号处理，以及 Credential Manager 的 `TERMSRV/` 目标名集中在 `Core/Validation/EndpointFormatter.cs`；不要在调用处重复解析端点。
-- 存储模式由 `AppData.CurrentSchemaVersion` 管控。更改持久化模型时要同时考虑已有 `profiles.v1.json` 的兼容性、`JsonProfileStore` 的加载校验及 JSON 备份导入。
-- `RdpFileCodec` 只序列化明确支持的选项和非冲突的未知属性；凭据不是 `RemoteProfile` 的一部分。连接流程由 `RdpConnectionLauncher` 激活已保存凭据、写入临时 UTF-16 `.rdp` 文件，随后启动 `mstsc.exe` 并在进程退出后删除文件。
-- TCP 探测仅说明 RDP 端口是否可连接，不代表登录成功。不要将探测状态当作身份验证或会话可用性。
+- 存储模式由 `AppData.CurrentSchemaVersion` 管控。更改持久化模型时要同时考虑已有 `profiles.v1.json` 的兼容性、`JsonProfileStore` 的加载校验及 JSON 备份导入。新增可选字段时给 C# 属性初始化器提供默认值即可向后兼容旧文件。`LoadAsync` 遇到损坏或版本不符时不再抛异常，而是把原文件改名为 `*.corrupt-*.json` 隔离、返回空 `AppData`，并通过 `IProfileStore.LastRecoveryNotice` 暴露提示供 UI 展示。
+- `RdpFileCodec` 只序列化明确支持的选项和非冲突的未知属性；凭据不是 `RemoteProfile` 的一部分。连接流程由 `RdpConnectionLauncher` 激活已保存凭据、写入临时 UTF-16 `.rdp` 文件，随后启动 `mstsc.exe`；进程退出后删除临时文件并调用 `ICredentialService.RevokeEndpointAsync` 撤销为免密登录临时写入的 `TERMSRV/` 凭据（仅当其用户名和密码仍与应用自有副本匹配时才删），避免密码等价物长期驻留 Credential Manager。`WindowsCredentialService` 内部用 `char[]` 承载读出的密码并在用后清零。
+- TCP 探测仅说明 RDP 端口是否可连接，不代表登录成功。不要将探测状态当作身份验证或会话可用性。`MainViewModel` 的批量检测通过单个 `CancellationTokenSource` 防重入（再次触发会取消上一批），维护增量的在线/离线计数，并可选按 `AppData.AutoRefreshSeconds` 后台静默轮询；窗口关闭时 `CancelBackgroundWork` 停止全部计时与检测。
 - 安装器版本在 `installer/RemoteDesktopManager.iss`，应用版本在 `RemoteDesktopManager.App.csproj`；发布版本时保持两处版本和安装器输出文件名一致。安装器为每用户、自包含 x64 安装，升级逻辑依赖固定 `AppId` 和注册表的 `InstallLocation`。

@@ -7,4 +7,7 @@ public sealed class AppData
     public List<RemoteProfile> Profiles { get; set; } = [];
     public List<RemoteGroup> Groups { get; set; } = [];
     public string Theme { get; set; } = "System";
+
+    /// <summary>后台自动检测在线状态的间隔（秒）；0 表示关闭。旧配置缺此字段时使用默认值。</summary>
+    public int AutoRefreshSeconds { get; set; } = 90;
 }
