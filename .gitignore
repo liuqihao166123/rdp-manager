@@ -11,5 +11,6 @@ installer/Output/
 *.user
 *.suo
 
-# Local Claude Code settings and worktrees
+# Local Claude Code settings, worktrees and brainstorming previews
 .claude/
+.superpowers/
