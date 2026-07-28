@@ -14,3 +14,4 @@ installer/Output/
 # Local Claude Code settings, worktrees and brainstorming previews
 .claude/
 .superpowers/
+.worktrees/
