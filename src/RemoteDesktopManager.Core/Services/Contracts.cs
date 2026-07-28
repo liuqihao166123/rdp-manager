@@ -39,6 +39,11 @@ public interface IRdpFileCodec
     string Serialize(RemoteProfile profile);
 }
 
+public interface IUpdateService
+{
+    Task<UpdateCheckResult> CheckLatestAsync(Version currentVersion, CancellationToken cancellationToken = default);
+}
+
 public interface IDataExchangeService
 {
     Task ExportJsonAsync(string path, AppData data, CancellationToken cancellationToken = default);

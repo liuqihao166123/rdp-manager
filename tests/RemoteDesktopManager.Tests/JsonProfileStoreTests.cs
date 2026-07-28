@@ -110,4 +110,50 @@ public sealed class JsonProfileStoreTests
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
     }
+
+    [Fact]
+    public async Task Load_SchemaVersionOneWithoutIgnoredUpdateVersion_LoadsNullWithoutRecovery()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "RdpManagerTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "profiles.json");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(path, "{\"schemaVersion\":1}");
+            var store = new JsonProfileStore(path);
+
+            var loaded = await store.LoadAsync();
+
+            Assert.Equal(AppData.CurrentSchemaVersion, loaded.SchemaVersion);
+            Assert.Null(loaded.IgnoredUpdateVersion);
+            Assert.Null(store.LastRecoveryNotice);
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task SaveAndLoad_PreservesIgnoredUpdateVersionAndCurrentSchemaVersion()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "RdpManagerTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "profiles.json");
+        try
+        {
+            var store = new JsonProfileStore(path);
+            var data = new AppData { IgnoredUpdateVersion = "1.2.0" };
+
+            await store.SaveAsync(data);
+            var loaded = await store.LoadAsync();
+
+            Assert.Equal("1.2.0", loaded.IgnoredUpdateVersion);
+            Assert.Equal(AppData.CurrentSchemaVersion, loaded.SchemaVersion);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
 }
