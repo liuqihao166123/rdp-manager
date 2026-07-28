@@ -14,15 +14,37 @@ public sealed record UpdateInfo(
     DateTimeOffset? PublishedAt,
     Uri ReleasePage)
 {
-    public string VersionText => Version.Revision > 0 ? Version.ToString(4) : Version.ToString(3);
+    public string VersionText => Version.Revision > 0
+        ? Version.ToString(4)
+        : Version.Build >= 0
+            ? Version.ToString(3)
+            : Version.ToString(2);
 }
 
-public sealed record UpdateCheckResult(
-    UpdateCheckStatus Status,
-    UpdateInfo? Update = null,
-    string? ErrorMessage = null)
+public sealed record class UpdateCheckResult
 {
+    private UpdateCheckResult(UpdateCheckStatus status, UpdateInfo? update = null, string? errorMessage = null)
+    {
+        Status = status;
+        Update = update;
+        ErrorMessage = errorMessage;
+    }
+
+    public UpdateCheckStatus Status { get; }
+    public UpdateInfo? Update { get; }
+    public string? ErrorMessage { get; }
+
     public static UpdateCheckResult Current() => new(UpdateCheckStatus.UpToDate);
-    public static UpdateCheckResult Available(UpdateInfo update) => new(UpdateCheckStatus.UpdateAvailable, update);
-    public static UpdateCheckResult Failure(string message) => new(UpdateCheckStatus.Failed, ErrorMessage: message);
+
+    public static UpdateCheckResult Available(UpdateInfo update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        return new(UpdateCheckStatus.UpdateAvailable, update);
+    }
+
+    public static UpdateCheckResult Failure(string message)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(message);
+        return new(UpdateCheckStatus.Failed, errorMessage: message);
+    }
 }
