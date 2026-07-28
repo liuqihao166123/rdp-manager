@@ -20,7 +20,7 @@ public interface ICredentialService
 {
     bool IsSupported { get; }
     Task<bool> ExistsAsync(Guid profileId);
-    Task SaveAsync(Guid profileId, string username, string password);
+    Task SaveAsync(Guid profileId, string username, char[] password);
     Task ClearAsync(Guid profileId, string host, int port);
     Task<bool> ActivateForEndpointAsync(Guid profileId, string host, int port);
 
@@ -37,4 +37,12 @@ public interface IRdpFileCodec
 {
     RemoteProfile Parse(string text, string? suggestedName = null);
     string Serialize(RemoteProfile profile);
+}
+
+public interface IDataExchangeService
+{
+    Task ExportJsonAsync(string path, AppData data, CancellationToken cancellationToken = default);
+    Task<AppData> ImportJsonAsync(string path, CancellationToken cancellationToken = default);
+    Task<List<RemoteProfile>> ImportRdpAsync(IEnumerable<string> paths, CancellationToken cancellationToken = default);
+    Task ExportRdpAsync(string directory, IEnumerable<RemoteProfile> profiles, CancellationToken cancellationToken = default);
 }

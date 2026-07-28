@@ -11,7 +11,7 @@ public sealed class ProfileEditorViewModelTests
         var viewModel = new ProfileEditorViewModel(null, [], false);
         Assert.False(viewModel.SavePassword);
 
-        viewModel.Password = "secret";
+        viewModel.SetPassword("secret".ToCharArray());
 
         Assert.True(viewModel.SavePassword);
         Assert.True(viewModel.IsPasswordInputEnabled);

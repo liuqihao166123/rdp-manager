@@ -26,6 +26,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        RdpConnectionLauncher.CleanupOrphanedTempFiles(); // D2: 清理上次崩溃遗留的临时 .rdp 文件
         RecordCurrentInstallLocation();
         ApplyTheme(IsSystemDark());
         var services = new ServiceCollection();
@@ -35,7 +36,7 @@ public partial class App : Application
         services.AddSingleton<ICredentialService, WindowsCredentialService>();
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IRdpConnectionLauncher, RdpConnectionLauncher>();
-        services.AddSingleton<DataExchangeService>();
+        services.AddSingleton<IDataExchangeService, DataExchangeService>();
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<MainWindow>();
         Services = services.BuildServiceProvider();
@@ -68,6 +69,17 @@ public partial class App : Application
     }
 
     public static bool IsDark { get; private set; }
+
+    public static void ApplyThemePreference(string? preference)
+    {
+        var dark = preference switch
+        {
+            "Dark" => true,
+            "Light" => false,
+            _ => IsSystemDark()
+        };
+        ApplyTheme(dark);
+    }
 
     public static void ApplyTheme(bool dark)
     {

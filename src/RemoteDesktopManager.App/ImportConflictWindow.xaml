@@ -1,0 +1,47 @@
+<Window x:Class="RemoteDesktopManager.App.ImportConflictWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="处理导入冲突" Icon="/Assets/app-icon-v1.ico" Width="820" Height="560" MinWidth="720" MinHeight="480"
+        Background="{DynamicResource AppBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="22">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="处理导入冲突" FontSize="21" FontWeight="SemiBold"/>
+            <TextBlock Text="以下 RDP 文件与现有连接使用相同地址和账号。为每一项选择处理方式后继续导入。"
+                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="0" Margin="0,16,0,14" ClipToBounds="True">
+            <DataGrid ItemsSource="{Binding Items}" AutoGenerateColumns="False" IsReadOnly="False"
+                      SelectionMode="Single" SelectionUnit="FullRow">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="导入项" Binding="{Binding ImportedName}" Width="1.1*" IsReadOnly="True"/>
+                    <DataGridTextColumn Header="现有项" Binding="{Binding ExistingName}" Width="1.1*" IsReadOnly="True"/>
+                    <DataGridTextColumn Header="地址" Binding="{Binding Endpoint}" Width="1.2*" IsReadOnly="True"/>
+                    <DataGridComboBoxColumn x:Name="ActionColumn" Header="处理方式" SelectedItemBinding="{Binding Action}" Width="150">
+                        <DataGridComboBoxColumn.EditingElementStyle>
+                            <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}"/>
+                        </DataGridComboBoxColumn.EditingElementStyle>
+                        <DataGridComboBoxColumn.ElementStyle>
+                            <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}"/>
+                        </DataGridComboBoxColumn.ElementStyle>
+                    </DataGridComboBoxColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource QuietButton}" Command="{Binding ApplyReplaceCommand}" Content="全部覆盖"/>
+                <Button Style="{StaticResource QuietButton}" Command="{Binding ApplyKeepCopyCommand}" Content="全部保留副本"/>
+                <Button Style="{StaticResource QuietButton}" Command="{Binding ApplySkipCommand}" Content="全部跳过"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Style="{StaticResource QuietButton}" IsCancel="True" Content="取消"/>
+                <Button Style="{StaticResource PrimaryButton}" IsDefault="True" Click="Import_OnClick" Content="继续导入" Margin="0"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

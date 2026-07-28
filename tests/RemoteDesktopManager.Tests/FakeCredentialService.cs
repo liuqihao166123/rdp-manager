@@ -13,7 +13,7 @@ public sealed class FakeCredentialService : ICredentialService
     public List<(Guid Id, string Host, int Port)> Clears { get; } = [];
 
     public Task<bool> ExistsAsync(Guid profileId) => Task.FromResult(HasAppCredential);
-    public Task SaveAsync(Guid profileId, string username, string password) => Task.CompletedTask;
+    public Task SaveAsync(Guid profileId, string username, char[] password) => Task.CompletedTask;
 
     public Task<bool> ActivateForEndpointAsync(Guid profileId, string host, int port)
     {

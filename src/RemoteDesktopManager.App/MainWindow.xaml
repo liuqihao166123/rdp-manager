@@ -48,8 +48,7 @@
             <Setter Property="Margin" Value="0,2"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
-                <Border x:Name="NavRoot" CornerRadius="8" Background="Transparent" Padding="{TemplateBinding Padding}" RenderTransformOrigin="0.5,0.5">
-                    <Border.RenderTransform><TranslateTransform X="0"/></Border.RenderTransform>
+                <Border x:Name="NavRoot" CornerRadius="8" Background="Transparent" Padding="{TemplateBinding Padding}">
                     <ContentPresenter/>
                 </Border>
                 <ControlTemplate.Triggers>
@@ -97,7 +96,9 @@
         <Grid.Triggers>
             <EventTrigger RoutedEvent="FrameworkElement.Loaded">
                 <BeginStoryboard><Storyboard>
-                    <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.28"/>
+                    <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.28">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
                     <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="0" Duration="0:0:0.32">
                         <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
                     </DoubleAnimation>
@@ -167,7 +168,7 @@
                             <Border Width="22" Height="22" CornerRadius="6" Background="{DynamicResource SurfaceBrush}" VerticalAlignment="Center">
                                 <TextBlock Text="&#xE706;" Style="{StaticResource FluentIcon}" FontSize="13" HorizontalAlignment="Center"/>
                             </Border>
-                            <TextBlock Grid.Column="1" Text="切换明暗主题" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding ThemeLabel}" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="2" Text="›" FontSize="19" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"/>
                         </Grid>
                     </Button>
@@ -237,7 +238,7 @@
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
                     <Grid Margin="17,12"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal"><TextBlock Text="连接列表" FontWeight="SemiBold" VerticalAlignment="Center"/><Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="9" Padding="7,2" Margin="8,0,0,0"><TextBlock Text="{Binding TotalCount}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/></Border></StackPanel>
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="连接列表" FontWeight="SemiBold" VerticalAlignment="Center"/><Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="9" Padding="7,2" Margin="8,0,0,0"><TextBlock Text="{Binding FilteredCount}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/></Border></StackPanel>
                         <TextBlock Grid.Column="1" Text="双击快速连接" FontSize="11" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"/>
                     </Grid>
                     <Grid Grid.Row="1">
@@ -270,12 +271,19 @@
                             </DataGrid.Columns>
                         </DataGrid>
 
-                        <StackPanel Visibility="{Binding TotalCount, Converter={StaticResource ZeroToVisibilityConverter}}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <StackPanel Visibility="{Binding HasNoProfiles, Converter={StaticResource BooleanToVisibilityConverter}}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                             <Border Width="76" Height="76" CornerRadius="20" Background="{DynamicResource AccentSubtleBrush}" HorizontalAlignment="Center">
                                 <Image Source="/Assets/app-icon-v1.png" Width="58" Height="58"/>
                             </Border>
                             <TextBlock Text="还没有远程连接" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,4"/>
                             <TextBlock Text="点击右上角“新增连接”开始管理远程桌面" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding HasNoFilteredProfiles, Converter={StaticResource BooleanToVisibilityConverter}}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <Border Width="76" Height="76" CornerRadius="20" Background="{DynamicResource SurfaceAltBrush}" HorizontalAlignment="Center">
+                                <TextBlock Text="⌕" FontSize="34" Foreground="{DynamicResource TextTertiaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="没有匹配的连接" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,4"/>
+                            <TextBlock Text="调整搜索关键词或切换分组后再试" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
                         </StackPanel>
                         <ProgressBar Height="3" VerticalAlignment="Top" IsIndeterminate="True" Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}" Foreground="{DynamicResource AccentBrush}" BorderThickness="0"/>
                     </Grid>
@@ -286,7 +294,7 @@
             <Grid Grid.Row="4" Margin="0,11,0,0">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="7" Padding="11,7" HorizontalAlignment="Left" MaxWidth="620">
-                    <StackPanel Orientation="Horizontal"><TextBlock Text="●" FontSize="9" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,7,0"/><TextBlock Text="{Binding Notice}" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/></StackPanel>
+                    <StackPanel Orientation="Horizontal"><TextBlock Text="●" FontSize="9" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,7,0"/><TextBlock Text="{Binding Notice}" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/></StackPanel>
                 </Border>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource FooterActionButton}" Click="RefreshSelected_OnClick"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" Style="{StaticResource FluentIcon}" FontSize="12" Margin="0,0,6,0"/><TextBlock Text="刷新所选" VerticalAlignment="Center"/></StackPanel></Button>

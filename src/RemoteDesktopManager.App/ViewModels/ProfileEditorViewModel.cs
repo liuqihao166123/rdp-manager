@@ -9,7 +9,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
 {
     private string _tagsText;
     private string _rawPropertiesText;
-    private string _password = string.Empty;
+    private char[] _password = Array.Empty<char>();
     private bool _savePassword;
 
     public RemoteProfile Profile { get; }
@@ -25,14 +25,25 @@ public sealed class ProfileEditorViewModel : ObservableObject
 
     public string TagsText { get => _tagsText; set => SetProperty(ref _tagsText, value); }
     public string RawPropertiesText { get => _rawPropertiesText; set => SetProperty(ref _rawPropertiesText, value); }
-    public string Password
+
+    /// <summary>当前输入的密码字符数（不暴露明文），用于校验与判断是否有输入。</summary>
+    public int PasswordLength => _password.Length;
+
+    /// <summary>由密码框以 <see cref="char"/> 数组直接写入，避免创建不可清零的 <see cref="string"/> 明文副本。</summary>
+    public void SetPassword(char[] password)
     {
-        get => _password;
-        set
-        {
-            if (!SetProperty(ref _password, value)) return;
-            if (!HadCredential && value.Length > 0) SavePassword = true;
-        }
+        var previous = _password;
+        _password = password ?? Array.Empty<char>();
+        if (previous.Length > 0) Array.Clear(previous);
+        if (!HadCredential && _password.Length > 0) SavePassword = true;
+    }
+
+    /// <summary>把输入的密码交给调用方（保存流程用完后应清零），随即清空内部引用。</summary>
+    public char[] TakePassword()
+    {
+        var password = _password;
+        _password = Array.Empty<char>();
+        return password;
     }
     public bool SavePassword
     {
@@ -69,7 +80,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
         }
         var errors = ProfileValidator.Validate(Profile).ToList();
         if (SavePassword && string.IsNullOrWhiteSpace(Profile.Username)) errors.Add("保存密码前请填写用户名。");
-        if (SavePassword && string.IsNullOrEmpty(Password)) errors.Add(HadCredential ? "请输入新的密码，或取消“修改已保存的密码”。" : "请输入需要保存的密码。");
+        if (SavePassword && PasswordLength == 0) errors.Add(HadCredential ? "请输入新的密码，或取消“修改已保存的密码”。" : "请输入需要保存的密码。");
         return errors;
     }
 }

@@ -16,7 +16,7 @@ public sealed class MainViewModel : ObservableObject
     private readonly IStatusProbe _probe;
     private readonly ICredentialService _credentials;
     private readonly IRdpConnectionLauncher _launcher;
-    private readonly DataExchangeService _exchange;
+    private readonly IDataExchangeService _exchange;
     private readonly SemaphoreSlim _probeLimit = new(8);
     private readonly DispatcherTimer _searchDebounce;
     private readonly DispatcherTimer _autoRefreshTimer;
@@ -29,6 +29,8 @@ public sealed class MainViewModel : ObservableObject
     private bool _isBusy;
     private int _onlineCount;
     private int _offlineCount;
+    private int _filteredCount;
+    private string _trimmedSearchText = string.Empty;
 
     public ObservableCollection<ProfileRowViewModel> Rows { get; } = [];
     public ObservableCollection<GroupFilterItem> GroupFilters { get; } = [];
@@ -48,12 +50,15 @@ public sealed class MainViewModel : ObservableObject
     public GroupFilterItem? SelectedGroup
     {
         get => _selectedGroup;
-        set { if (SetProperty(ref _selectedGroup, value)) ProfilesView.Refresh(); }
+        set { if (SetProperty(ref _selectedGroup, value)) RefreshProfilesView(); }
     }
     public ProfileRowViewModel? SelectedProfile { get => _selectedProfile; set => SetProperty(ref _selectedProfile, value); }
     public string Notice { get => _notice; set => SetProperty(ref _notice, value); }
     public bool IsBusy { get => _isBusy; set => SetProperty(ref _isBusy, value); }
     public int TotalCount => Rows.Count;
+    public int FilteredCount => _filteredCount;
+    public bool HasNoProfiles => TotalCount == 0;
+    public bool HasNoFilteredProfiles => TotalCount > 0 && FilteredCount == 0;
     public int OnlineCount => _onlineCount;
     public int OfflineCount => _offlineCount;
     public IReadOnlyList<RemoteGroup> Groups => _data.Groups;
@@ -63,8 +68,14 @@ public sealed class MainViewModel : ObservableObject
     public string AutoRefreshLabel => _data.AutoRefreshSeconds > 0
         ? $"自动刷新：每 {_data.AutoRefreshSeconds} 秒"
         : "自动刷新：已关闭";
+    public string ThemeLabel => _data.Theme switch
+    {
+        "Dark" => "主题：深色",
+        "Light" => "主题：浅色",
+        _ => "主题：跟随系统"
+    };
 
-    public MainViewModel(IProfileStore store, IStatusProbe probe, ICredentialService credentials, IRdpConnectionLauncher launcher, DataExchangeService exchange)
+    public MainViewModel(IProfileStore store, IStatusProbe probe, ICredentialService credentials, IRdpConnectionLauncher launcher, IDataExchangeService exchange)
     {
         _store = store;
         _probe = probe;
@@ -75,7 +86,7 @@ public sealed class MainViewModel : ObservableObject
         ProfilesView.Filter = Filter;
 
         _searchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        _searchDebounce.Tick += (_, _) => { _searchDebounce.Stop(); ProfilesView.Refresh(); };
+        _searchDebounce.Tick += (_, _) => { _searchDebounce.Stop(); RefreshProfilesView(); };
         _autoRefreshTimer = new DispatcherTimer();
         _autoRefreshTimer.Tick += AutoRefreshTick;
     }
@@ -83,6 +94,8 @@ public sealed class MainViewModel : ObservableObject
     public async Task InitializeAsync()
     {
         _data = await _store.LoadAsync();
+        OnPropertyChanged(nameof(AutoRefreshLabel));
+        OnPropertyChanged(nameof(ThemeLabel));
         RebuildRows();
         Notice = _store.LastRecoveryNotice
             ?? (Rows.Count == 0 ? "还没有远程桌面，点击“新增连接”开始。" : $"已加载 {Rows.Count} 个远程桌面。");
@@ -103,17 +116,30 @@ public sealed class MainViewModel : ObservableObject
         try { _refreshCts?.Cancel(); } catch (ObjectDisposedException) { }
     }
 
-    /// <summary>在 90 秒自动刷新与关闭之间切换并持久化。</summary>
-    public async Task ToggleAutoRefreshAsync()
+    /// <summary>设置自动刷新间隔（秒）并持久化；传 0 或负值表示关闭。</summary>
+    public async Task SetAutoRefreshAsync(int seconds)
     {
-        _data.AutoRefreshSeconds = _data.AutoRefreshSeconds > 0 ? 0 : 90;
+        _data.AutoRefreshSeconds = Math.Max(0, seconds);
         await SaveAsync();
         ConfigureAutoRefresh();
         OnPropertyChanged(nameof(AutoRefreshLabel));
         Notice = _data.AutoRefreshSeconds > 0 ? $"已开启自动刷新，每 {_data.AutoRefreshSeconds} 秒检测一次。" : "已关闭自动刷新。";
     }
 
-    public async Task SaveProfileAsync(RemoteProfile profile, string? password)
+    /// <summary>在 90 秒自动刷新与关闭之间切换并持久化。</summary>
+    public Task ToggleAutoRefreshAsync() => SetAutoRefreshAsync(_data.AutoRefreshSeconds > 0 ? 0 : 90);
+
+
+    public async Task SetThemeAsync(string theme)
+    {
+        if (theme is not ("System" or "Light" or "Dark")) throw new ArgumentException("不支持的主题设置。");
+        _data.Theme = theme;
+        await SaveAsync();
+        OnPropertyChanged(nameof(ThemeLabel));
+        Notice = ThemeLabel;
+    }
+
+    public async Task SaveProfileAsync(RemoteProfile profile, char[]? password)
     {
         profile.Name = profile.Name.Trim();
         profile.Host = profile.Host.Trim();
@@ -127,7 +153,11 @@ public sealed class MainViewModel : ObservableObject
             profile.CreatedAt = profile.UpdatedAt;
             _data.Profiles.Add(profile);
         }
-        if (!string.IsNullOrEmpty(password)) await _credentials.SaveAsync(profile.Id, profile.Username, password);
+        if (password is { Length: > 0 })
+        {
+            try { await _credentials.SaveAsync(profile.Id, profile.Username, password); }
+            finally { Array.Clear(password); }
+        }
         await SaveAsync();
         RebuildRows(profile.Id);
         Notice = $"已保存“{profile.Name}”。";
@@ -136,18 +166,37 @@ public sealed class MainViewModel : ObservableObject
     public async Task DeleteSelectedAsync()
     {
         if (SelectedProfile is null) return;
-        var profile = SelectedProfile.Model;
-        await _credentials.ClearAsync(profile.Id, profile.Host, profile.Port);
-        _data.Profiles.RemoveAll(p => p.Id == profile.Id);
+        await DeleteProfilesAsync([SelectedProfile]);
+    }
+
+    public async Task DeleteProfilesAsync(IEnumerable<ProfileRowViewModel> rows)
+    {
+        var profiles = rows.Select(r => r.Model).DistinctBy(p => p.Id).ToList();
+        if (profiles.Count == 0) return;
+        foreach (var profile in profiles)
+            await _credentials.ClearAsync(profile.Id, profile.Host, profile.Port);
+        var ids = profiles.Select(p => p.Id).ToHashSet();
+        _data.Profiles.RemoveAll(p => ids.Contains(p.Id));
         await SaveAsync();
         RebuildRows();
-        Notice = $"已删除“{profile.Name}”。";
+        Notice = profiles.Count == 1 ? $"已删除 {profiles[0].Name}。" : $"已删除 {profiles.Count} 个远程桌面。";
     }
 
     public async Task ClearCredentialAsync(RemoteProfile profile)
+        => await ClearCredentialsCore([profile]);
+
+    public async Task ClearCredentialsAsync(IEnumerable<ProfileRowViewModel> rows)
     {
-        await _credentials.ClearAsync(profile.Id, profile.Host, profile.Port);
-        Notice = $"已清除“{profile.Name}”的凭据。";
+        var profiles = rows.Select(r => r.Model).DistinctBy(p => p.Id).ToList();
+        await ClearCredentialsCore(profiles);
+    }
+
+    private async Task ClearCredentialsCore(IList<RemoteProfile> profiles)
+    {
+        if (profiles.Count == 0) return;
+        foreach (var profile in profiles)
+            await _credentials.ClearAsync(profile.Id, profile.Host, profile.Port);
+        Notice = profiles.Count == 1 ? $"已清除 {profiles[0].Name} 的凭据。" : $"已清除 {profiles.Count} 个连接的凭据。";
     }
 
     public Task<bool> HasCredentialAsync(Guid profileId) => _credentials.ExistsAsync(profileId);
@@ -160,10 +209,19 @@ public sealed class MainViewModel : ObservableObject
         Notice = hasCredential
             ? $"正在激活“{row.Name}”保存的凭据并打开远程桌面…"
             : $"“{row.Name}”未保存密码，Windows 远程桌面将要求输入凭据。";
-        await _launcher.LaunchAsync(row.Model);
-        Notice = hasCredential
-            ? $"已激活“{row.Name}”的保存凭据并启动 Windows 远程桌面。"
-            : $"已启动“{row.Name}”；该连接没有保存密码。";
+        try
+        {
+            await _launcher.LaunchAsync(row.Model);
+            Notice = hasCredential
+                ? $"已激活 {row.Name} 的保存凭据并启动 Windows 远程桌面。"
+                : $"已启动 {row.Name}；该连接没有保存密码。";
+        }
+        catch (OperationCanceledException) { Notice = $"已取消 {row.Name} 的连接。"; }
+        catch (Exception ex)
+        {
+            Notice = $"无法启动 {row.Name} 的远程桌面连接：{ex.Message}";
+            throw;
+        }
     }
 
     public async Task RefreshOneAsync(ProfileRowViewModel? row = null, CancellationToken cancellationToken = default)
@@ -174,6 +232,22 @@ public sealed class MainViewModel : ObservableObject
         await _probeLimit.WaitAsync(cancellationToken);
         try { ApplyStatus(row, await _probe.ProbeAsync(row.Model.Host, row.Model.Port, cancellationToken)); }
         finally { _probeLimit.Release(); }
+    }
+
+    public async Task RefreshManyAsync(IEnumerable<ProfileRowViewModel> rows, CancellationToken cancellationToken = default)
+    {
+        var selected = rows.DistinctBy(r => r.Model.Id).ToList();
+        if (selected.Count == 0) return;
+        IsBusy = true;
+        Notice = selected.Count == 1 ? $"正在检测 {selected[0].Name}…" : $"正在检测 {selected.Count} 个所选连接…";
+        try
+        {
+            await Task.WhenAll(selected.Select(r => RefreshOneAsync(r, cancellationToken)));
+            var online = selected.Count(r => r.Status == OnlineStatus.Online);
+            var unavail = selected.Count(r => r.Status is OnlineStatus.Offline or OnlineStatus.Error);
+            Notice = selected.Count == 1 ? $"已检测 {selected[0].Name}。" : $"所选连接检测完成：{online} 个在线，{unavail} 个不可用。";
+        }
+        finally { IsBusy = false; }
     }
 
     public Task RefreshAllAsync() => RefreshAllInternalAsync(silent: false);
@@ -209,7 +283,7 @@ public sealed class MainViewModel : ObservableObject
     {
         if (IsBusy) return; // 手动检测进行中，跳过本次自动刷新
         try { await RefreshAllInternalAsync(silent: true); }
-        catch { /* 后台静默刷新，忽略瞬时错误 */ }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException)) { /* 后台静默刷新，忽略瞬时错误 */ }
     }
 
     private void ConfigureAutoRefresh()
@@ -252,6 +326,26 @@ public sealed class MainViewModel : ObservableObject
         Notice = $"已恢复 {Rows.Count} 个远程桌面；凭据未导入。";
     }
 
+    /// <summary>C4: batch merge - single save + single RebuildRows.</summary>
+    public async Task MergeImportedProfilesBatchAsync(IEnumerable<(RemoteProfile imported, RemoteProfile? replace)> items)
+    {
+        Guid? lastId = null;
+        foreach (var (imported, replace) in items)
+        {
+            if (replace is not null)
+            {
+                imported.Id = replace.Id; imported.GroupId = replace.GroupId; imported.CreatedAt = replace.CreatedAt;
+                var idx = _data.Profiles.FindIndex(p => p.Id == replace.Id);
+                if (idx >= 0) _data.Profiles[idx] = imported;
+                else { imported.Id = Guid.NewGuid(); imported.CreatedAt = imported.UpdatedAt = DateTimeOffset.Now; _data.Profiles.Add(imported); }
+            }
+            else { imported.Id = Guid.NewGuid(); imported.CreatedAt = imported.UpdatedAt = DateTimeOffset.Now; _data.Profiles.Add(imported); }
+            lastId = imported.Id;
+        }
+        await SaveAsync();
+        RebuildRows(lastId);
+    }
+
     public async Task MergeImportedProfileAsync(RemoteProfile imported, RemoteProfile? replace = null)
     {
         if (replace is not null)
@@ -260,7 +354,8 @@ public sealed class MainViewModel : ObservableObject
             imported.GroupId = replace.GroupId;
             imported.CreatedAt = replace.CreatedAt;
             var index = _data.Profiles.FindIndex(p => p.Id == replace.Id);
-            _data.Profiles[index] = imported;
+            if (index >= 0) _data.Profiles[index] = imported;
+            else { imported.Id = Guid.NewGuid(); imported.CreatedAt = imported.UpdatedAt = DateTimeOffset.Now; _data.Profiles.Add(imported); }
         }
         else
         {
@@ -285,23 +380,43 @@ public sealed class MainViewModel : ObservableObject
 
     private void RebuildRows(Guid? selectId = null)
     {
+        var previousIsAll = SelectedGroup?.IsAll == true;
+        var previousId = SelectedGroup?.Id;
+        var previousWasUngrouped = SelectedGroup is { IsAll: false, Id: null };
+
+        // F5: preserve status snapshots across rebuild
+        var prevStatuses = Rows.ToDictionary(r => r.Model.Id, r => r.Snapshot);
+
         Rows.Clear();
         foreach (var profile in _data.Profiles.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             var group = _data.Groups.FirstOrDefault(g => g.Id == profile.GroupId)?.Name ?? "未分组";
-            Rows.Add(new ProfileRowViewModel(profile, group));
+            var row = new ProfileRowViewModel(profile, group);
+            if (prevStatuses.TryGetValue(profile.Id, out var snap)) row.SetStatus(snap);
+            Rows.Add(row);
         }
+        // B2: single GroupBy instead of O(k*n) repeated Count() calls
+        // B2: single pass — non-nullable Guid key, null group counted separately
+        var ungroupedCount = _data.Profiles.Count(p => p.GroupId is null);
+        var cntByGroup = _data.Profiles
+            .Where(p => p.GroupId.HasValue)
+            .GroupBy(p => p.GroupId!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
         GroupFilters.Clear();
-        GroupFilters.Add(new GroupFilterItem(null, "全部连接", true, _data.Profiles.Count, ""));
-        GroupFilters.Add(new GroupFilterItem(null, "未分组", Count: _data.Profiles.Count(p => p.GroupId is null), IconGlyph: ""));
+        GroupFilters.Add(new GroupFilterItem(null, "全部连接", true, _data.Profiles.Count, ""));
+        GroupFilters.Add(new GroupFilterItem(null, "未分组", Count: ungroupedCount, IconGlyph: ""));
         foreach (var group in _data.Groups.OrderBy(g => g.Name))
-        {
-            GroupFilters.Add(new GroupFilterItem(group.Id, group.Name, Count: _data.Profiles.Count(p => p.GroupId == group.Id), IconGlyph: ""));
-        }
-        SelectedGroup = GroupFilters[0];
+            GroupFilters.Add(new GroupFilterItem(group.Id, group.Name, Count: cntByGroup.GetValueOrDefault(group.Id), IconGlyph: ""));
+        SelectedGroup = previousIsAll
+            ? GroupFilters[0]
+            : previousId is Guid prevGid
+                ? GroupFilters.FirstOrDefault(g => g.Id == prevGid) ?? GroupFilters[0]
+                : previousWasUngrouped
+                    ? GroupFilters.FirstOrDefault(g => !g.IsAll && g.Id is null) ?? GroupFilters[0]
+                    : GroupFilters[0];
         SelectedProfile = Rows.FirstOrDefault(r => r.Model.Id == selectId);
         RecountStatuses();
-        ProfilesView.Refresh();
+        RefreshProfilesView();
     }
 
     private bool Filter(object item)
@@ -312,8 +427,8 @@ public sealed class MainViewModel : ObservableObject
             if (SelectedGroup.Id is Guid id && row.Model.GroupId != id) return false;
             if (SelectedGroup.Id is null && row.Model.GroupId is not null) return false;
         }
-        if (string.IsNullOrWhiteSpace(SearchText)) return true;
-        var text = SearchText.Trim();
+        if (string.IsNullOrWhiteSpace(_trimmedSearchText)) return true;
+        var text = _trimmedSearchText;
         return row.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)
             || row.Endpoint.Contains(text, StringComparison.OrdinalIgnoreCase)
             || row.Username.Contains(text, StringComparison.CurrentCultureIgnoreCase)
@@ -355,7 +470,19 @@ public sealed class MainViewModel : ObservableObject
     private void NotifyCounts()
     {
         OnPropertyChanged(nameof(TotalCount));
+        OnPropertyChanged(nameof(HasNoProfiles));
+        OnPropertyChanged(nameof(HasNoFilteredProfiles));
         OnPropertyChanged(nameof(OnlineCount));
         OnPropertyChanged(nameof(OfflineCount));
+    }
+
+    private void RefreshProfilesView()
+    {
+        _trimmedSearchText = SearchText.Trim();
+        ProfilesView.Refresh();
+        _filteredCount = ProfilesView.Cast<object>().Count();
+        OnPropertyChanged(nameof(FilteredCount));
+        OnPropertyChanged(nameof(HasNoProfiles));
+        OnPropertyChanged(nameof(HasNoFilteredProfiles));
     }
 }

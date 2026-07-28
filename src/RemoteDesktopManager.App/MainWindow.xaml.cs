@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using Microsoft.Win32;
 using RemoteDesktopManager.App.ViewModels;
 using RemoteDesktopManager.Core.Models;
@@ -25,6 +26,7 @@ public partial class MainWindow : Window
         if (_initialized) return;
         _initialized = true;
         await RunAsync(_viewModel.InitializeAsync, "加载配置失败");
+        App.ApplyThemePreference(_viewModel.Data.Theme);
     }
 
     protected override void OnClosed(EventArgs e)
@@ -37,7 +39,8 @@ public partial class MainWindow : Window
     private async void EditRow_OnClick(object sender, RoutedEventArgs e) => await OpenEditorAsync((sender as Button)?.Tag as ProfileRowViewModel);
     private async void ProfilesGrid_OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (_viewModel.SelectedProfile is not null) await RunAsync(() => _viewModel.ConnectAsync(), "无法启动远程桌面");
+        if (IsFromDataGridRow(e.OriginalSource as DependencyObject) && _viewModel.SelectedProfile is not null)
+            await RunAsync(() => _viewModel.ConnectAsync(), "无法启动远程桌面");
     }
 
     private async Task OpenEditorAsync(ProfileRowViewModel? row)
@@ -46,28 +49,45 @@ public partial class MainWindow : Window
         var editorVm = new ProfileEditorViewModel(row?.Model, _viewModel.Groups, hadCredential);
         var editor = new ProfileEditorWindow(editorVm) { Owner = this };
         if (editor.ShowDialog() == true)
-            await RunAsync(() => _viewModel.SaveProfileAsync(editorVm.Profile, editorVm.SavePassword ? editorVm.Password : null), "保存失败");
+            await RunAsync(() => _viewModel.SaveProfileAsync(editorVm.Profile, editorVm.SavePassword ? editorVm.TakePassword() : null), "保存失败");
     }
 
     private async void ConnectRow_OnClick(object sender, RoutedEventArgs e) =>
         await RunAsync(() => _viewModel.ConnectAsync((sender as Button)?.Tag as ProfileRowViewModel), "无法启动远程桌面");
     private async void RefreshAll_OnClick(object sender, RoutedEventArgs e) => await RunAsync(_viewModel.RefreshAllAsync, "状态检测失败");
-    private async void RefreshSelected_OnClick(object sender, RoutedEventArgs e) => await RunAsync(() => _viewModel.RefreshOneAsync(), "状态检测失败");
+    private async void RefreshSelected_OnClick(object sender, RoutedEventArgs e)
+    {
+        var selected = GetSelectedRows();
+        if (selected.Count == 0)
+        {
+            ThemedMessageBox.Show(this, "请先选择至少一个连接。", "刷新所选", primaryText: "知道了");
+            return;
+        }
+        await RunAsync(() => _viewModel.RefreshManyAsync(selected), "状态检测失败");
+    }
 
     private async void DeleteProfile_OnClick(object sender, RoutedEventArgs e)
     {
-        if (_viewModel.SelectedProfile is null) return;
-        if (ThemedMessageBox.Show(this, $"确定删除“{_viewModel.SelectedProfile.Name}”及其应用凭据吗？此操作无法撤销。", "删除远程桌面",
+        var selected = GetSelectedRows();
+        if (selected.Count == 0) return;
+        var message = selected.Count == 1
+            ? $"确定删除“{selected[0].Name}”及其应用凭据吗？此操作无法撤销。"
+            : $"确定删除选中的 {selected.Count} 个连接及其应用凭据吗？此操作无法撤销。";
+        if (ThemedMessageBox.Show(this, message, "删除远程桌面",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning, "删除", "取消", destructive: true, primaryGlyph: "\uE74D") == MessageBoxResult.Yes)
-            await RunAsync(_viewModel.DeleteSelectedAsync, "删除失败");
+            await RunAsync(() => _viewModel.DeleteProfilesAsync(selected), "删除失败");
     }
 
     private async void ClearCredential_OnClick(object sender, RoutedEventArgs e)
     {
-        if (_viewModel.SelectedProfile is null) return;
-        if (ThemedMessageBox.Show(this, $"确定清除“{_viewModel.SelectedProfile.Name}”保存的凭据吗？", "清除凭据",
+        var selected = GetSelectedRows();
+        if (selected.Count == 0) return;
+        var message = selected.Count == 1
+            ? $"确定清除“{selected[0].Name}”保存的凭据吗？"
+            : $"确定清除选中 {selected.Count} 个连接保存的凭据吗？";
+        if (ThemedMessageBox.Show(this, message, "清除凭据",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning, "清除", "取消", destructive: true, primaryGlyph: "\uE72E") == MessageBoxResult.Yes)
-            await RunAsync(() => _viewModel.ClearCredentialAsync(_viewModel.SelectedProfile.Model), "清除凭据失败");
+            await RunAsync(() => _viewModel.ClearCredentialsAsync(selected), "清除凭据失败");
     }
 
     private async void AddGroup_OnClick(object sender, RoutedEventArgs e)
@@ -88,7 +108,20 @@ public partial class MainWindow : Window
             await RunAsync(_viewModel.DeleteSelectedGroupAsync, "删除分组失败");
     }
 
-    private void ToggleTheme_OnClick(object sender, RoutedEventArgs e) => App.ApplyTheme(!App.IsDark);
+    private async void ToggleTheme_OnClick(object sender, RoutedEventArgs e)
+    {
+        var next = _viewModel.Data.Theme switch
+        {
+            "Dark" => "Light",
+            "Light" => "System",
+            _ => App.IsDark ? "Light" : "Dark"
+        };
+        await RunAsync(async () =>
+        {
+            await _viewModel.SetThemeAsync(next);
+            App.ApplyThemePreference(next);
+        }, "切换主题失败");
+    }
 
     private async void ToggleAutoRefresh_OnClick(object sender, RoutedEventArgs e) => await RunAsync(_viewModel.ToggleAutoRefreshAsync, "切换自动刷新失败");
 
@@ -117,38 +150,37 @@ public partial class MainWindow : Window
         await RunAsync(async () =>
         {
             var imported = await _viewModel.ImportRdpAsync(dialog.FileNames);
-            ImportConflictAction? applyToAll = null;
-            var added = 0;
+            var directImports = new List<RemoteProfile>();
+            var conflicts = new List<ImportConflictItem>();
             foreach (var profile in imported)
             {
                 var conflict = _viewModel.FindConflict(profile);
-                var action = conflict is null ? ImportConflictAction.KeepCopy : applyToAll ?? AskConflict(profile, conflict);
-                if (conflict is not null && applyToAll is null)
-                {
-                    var apply = ThemedMessageBox.Show(this, "后续冲突也使用本次选择吗？", "批量应用",
-                        MessageBoxButton.YesNo, MessageBoxImage.Question, "应用到后续", "仅本次");
-                    if (apply == MessageBoxResult.Yes) applyToAll = action;
-                }
-                if (action == ImportConflictAction.Skip) continue;
-                await _viewModel.MergeImportedProfileAsync(profile, action == ImportConflictAction.Replace ? conflict : null);
-                added++;
+                if (conflict is null) directImports.Add(profile);
+                else conflicts.Add(new ImportConflictItem { Imported = profile, Existing = conflict });
             }
-            _viewModel.Notice = $"RDP 导入完成：处理 {added} 个，跳过 {imported.Count - added} 个。";
-        }, "导入 RDP 失败");
-    }
 
-    private ImportConflictAction AskConflict(RemoteProfile imported, RemoteProfile existing)
-    {
-        var result = ThemedMessageBox.Show(this,
-            $"“{imported.Name}”与现有“{existing.Name}”使用相同地址和账号。请选择处理方式。",
-            "导入冲突", MessageBoxButton.YesNoCancel, MessageBoxImage.Question,
-            "覆盖现有", "保留副本", "跳过", "\uE74E", "\uE8C8");
-        return result switch
-        {
-            MessageBoxResult.Yes => ImportConflictAction.Replace,
-            MessageBoxResult.No => ImportConflictAction.KeepCopy,
-            _ => ImportConflictAction.Skip
-        };
+            if (conflicts.Count > 0)
+            {
+                var conflictWindow = new ImportConflictWindow(conflicts) { Owner = this };
+                if (conflictWindow.ShowDialog() != true) return;
+            }
+
+            var added = 0;
+            var skipped = 0;
+            // C4: 收集全部待合并的 profile，最后一次性保存，避免 O(n) 次磁盘写入和列表重建
+            var toMerge = new List<(RemoteProfile imported, RemoteProfile? replace)>();
+            foreach (var profile in directImports)
+                toMerge.Add((profile, null));
+            foreach (var conflict in conflicts)
+            {
+                if (conflict.Action == ImportConflictWindow.SkipAction) { skipped++; continue; }
+                var replace = conflict.Action == ImportConflictWindow.ReplaceAction ? conflict.Existing : null;
+                toMerge.Add((conflict.Imported, replace));
+            }
+            await _viewModel.MergeImportedProfilesBatchAsync(toMerge);
+            added = toMerge.Count;
+            _viewModel.Notice = $"RDP 导入完成：处理 {added} 个，跳过 {skipped} 个。";
+        }, "导入 RDP 失败");
     }
 
     private async void Export_OnClick(object sender, RoutedEventArgs e)
@@ -164,7 +196,9 @@ public partial class MainWindow : Window
     {
         var dialog = new SaveFileDialog
         {
-            Title = "保存 JSON 备份", Filter = "RDP 管理器备份 (*.json)|*.json", FileName = $"RDP管理器备份-{DateTime.Now:yyyyMMdd}.json"
+            Title = "保存 JSON 备份",
+            Filter = "RDP 管理器备份 (*.json)|*.json",
+            FileName = $"RDP管理器备份-{DateTime.Now:yyyyMMdd}.json"
         };
         if (dialog.ShowDialog(this) == true) await RunAsync(() => _viewModel.ExportJsonAsync(dialog.FileName), "导出 JSON 失败");
     }
@@ -186,6 +220,19 @@ public partial class MainWindow : Window
         }
     }
 
+    private IReadOnlyList<ProfileRowViewModel> GetSelectedRows() =>
+        ProfilesGrid.SelectedItems.Cast<ProfileRowViewModel>().DistinctBy(r => r.Model.Id).ToList();
+
+    private static bool IsFromDataGridRow(DependencyObject? source)
+    {
+        while (source is not null and not DataGrid)
+        {
+            if (source is DataGridRow) return true;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
     private async void Window_OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.N && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; await OpenEditorAsync(null); }
@@ -204,6 +251,4 @@ public partial class MainWindow : Window
             ThemedMessageBox.Show(this, ex.Message, title, image: MessageBoxImage.Error, primaryText: "关闭", primaryGlyph: "\uE711");
         }
     }
-
-    private enum ImportConflictAction { Replace, KeepCopy, Skip }
 }

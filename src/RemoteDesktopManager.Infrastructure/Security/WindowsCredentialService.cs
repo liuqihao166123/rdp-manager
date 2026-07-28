@@ -11,6 +11,7 @@ public sealed class WindowsCredentialService : ICredentialService
 {
     private const uint CredTypeGeneric = 1;
     private const uint CredPersistLocalMachine = 2;
+    private const int ErrorNotFound = 1168; // Win32 ERROR_NOT_FOUND
 
     public bool IsSupported => OperatingSystem.IsWindows();
 
@@ -20,9 +21,9 @@ public sealed class WindowsCredentialService : ICredentialService
         return Task.FromResult(credential is not null);
     }
 
-    public Task SaveAsync(Guid profileId, string username, string password)
+    public Task SaveAsync(Guid profileId, string username, char[] password)
     {
-        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
+        if (string.IsNullOrWhiteSpace(username) || password is null || password.Length == 0)
             throw new ArgumentException("保存凭据需要同时填写用户名和密码。");
         Write(AppTarget(profileId), username.Trim(), password);
         return Task.CompletedTask;
@@ -100,9 +101,8 @@ public sealed class WindowsCredentialService : ICredentialService
         EnsureWindows();
         if (!CredRead(target, CredTypeGeneric, 0, out var pointer))
         {
-            const int notFound = 1168;
-            var error = Marshal.GetLastWin32Error();
-            if (error == notFound) return null;
+                var error = Marshal.GetLastWin32Error();
+            if (error == ErrorNotFound) return null;
             throw new Win32Exception(error, "无法读取 Windows 凭据管理器。");
         }
         try
@@ -135,9 +135,8 @@ public sealed class WindowsCredentialService : ICredentialService
         EnsureWindows();
         if (!CredDelete(target, CredTypeGeneric, 0))
         {
-            const int notFound = 1168;
             var error = Marshal.GetLastWin32Error();
-            if (error != notFound) throw new Win32Exception(error, "无法删除 Windows 凭据。");
+            if (error != ErrorNotFound) throw new Win32Exception(error, "无法删除 Windows 凭据。");
         }
     }
 

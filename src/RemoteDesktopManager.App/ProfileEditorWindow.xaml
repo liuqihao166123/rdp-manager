@@ -25,8 +25,12 @@
     <Grid x:Name="EditorRoot" Margin="22" Opacity="0" Background="{DynamicResource AppBackgroundBrush}">
         <Grid.RenderTransform><TranslateTransform Y="8"/></Grid.RenderTransform>
         <Grid.Triggers><EventTrigger RoutedEvent="FrameworkElement.Loaded"><BeginStoryboard><Storyboard>
-            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.22"/>
-            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="0" Duration="0:0:0.26"/>
+            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.22">
+                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="0" Duration="0:0:0.26">
+                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
         </Storyboard></BeginStoryboard></EventTrigger></Grid.Triggers>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid>
@@ -126,8 +130,22 @@
                         <TextBlock Text="其他设备"/><TextBox Text="{Binding Profile.Options.DevicesToRedirect}" Margin="0,4,0,0"/>
                     </StackPanel></GroupBox>
                     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                        <StackPanel><TextBlock Text="声音播放方式（0 本地 / 1 远程 / 2 静音）"/><TextBox Text="{Binding Profile.Options.AudioMode}"/></StackPanel>
-                        <StackPanel Grid.Column="2"><TextBlock Text="Windows 组合键（0 本地 / 1 远程 / 2 全屏）"/><TextBox Text="{Binding Profile.Options.KeyboardHook}"/></StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="声音播放方式"/>
+                            <ComboBox SelectedValue="{Binding Profile.Options.AudioMode}" SelectedValuePath="Tag">
+                                <ComboBoxItem Tag="0" Content="0 — 本地播放"/>
+                                <ComboBoxItem Tag="1" Content="1 — 远程播放"/>
+                                <ComboBoxItem Tag="2" Content="2 — 静音"/>
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Windows 组合键"/>
+                            <ComboBox SelectedValue="{Binding Profile.Options.KeyboardHook}" SelectedValuePath="Tag">
+                                <ComboBoxItem Tag="0" Content="0 — 本地处理"/>
+                                <ComboBoxItem Tag="1" Content="1 — 远程处理"/>
+                                <ComboBoxItem Tag="2" Content="2 — 全屏时远程"/>
+                            </ComboBox>
+                        </StackPanel>
                     </Grid>
                 </StackPanel></ScrollViewer>
             </TabItem>
@@ -156,8 +174,13 @@
                         <CheckBox Content="管理员会话" IsChecked="{Binding Profile.Options.AdminSession}"/>
                         <CheckBox Content="启用 CredSSP" IsChecked="{Binding Profile.Options.EnableCredSsp}"/>
                         <CheckBox Content="启用 Microsoft Entra 身份验证" IsChecked="{Binding Profile.Options.EnableEntraAuthentication}"/>
-                        <TextBlock Text="认证级别（0 忽略 / 1 阻止 / 2 警告 / 3 未指定）" Margin="0,8,0,4"/>
-                        <TextBox Text="{Binding Profile.Options.AuthenticationLevel}"/>
+                        <TextBlock Text="认证级别" Margin="0,8,0,4"/>
+                        <ComboBox SelectedValue="{Binding Profile.Options.AuthenticationLevel}" SelectedValuePath="Tag">
+                            <ComboBoxItem Tag="0" Content="0 — 忽略（始终连接）"/>
+                            <ComboBoxItem Tag="1" Content="1 — 阻止（证书错误时中止）"/>
+                            <ComboBoxItem Tag="2" Content="2 — 警告（提示用户确认）"/>
+                            <ComboBoxItem Tag="3" Content="3 — 未指定"/>
+                        </ComboBox>
                     </StackPanel></GroupBox>
                     <GroupBox Header="RD Gateway"><StackPanel>
                         <TextBlock Text="网关主机"/><TextBox Text="{Binding Profile.Options.GatewayHost}" Margin="0,4,0,8"/>
@@ -181,7 +204,7 @@
         </Border>
         <Grid Grid.Row="2" Margin="2,15,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="🔒" Margin="0,0,6,0"/><TextBlock Text="密码仅保存在 Windows 凭据管理器" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="11"/></StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="&#xE72E;" Style="{StaticResource FluentIcon}" FontSize="12" Margin="0,0,6,0"/><TextBlock Text="密码仅保存在 Windows 凭据管理器" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="11"/></StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Style="{StaticResource QuietButton}" IsCancel="True"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE711;" Style="{StaticResource FluentIcon}" Margin="0,0,7,0"/><TextBlock Text="取消" VerticalAlignment="Center"/></StackPanel></Button>
                 <Button Style="{StaticResource PrimaryButton}" IsDefault="True" Click="Save_OnClick" Margin="0" Padding="18,8"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74E;" Style="{StaticResource FluentIcon}" Margin="0,0,7,0"/><TextBlock Text="保存配置" VerticalAlignment="Center"/></StackPanel></Button>

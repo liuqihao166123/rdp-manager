@@ -15,6 +15,11 @@ public sealed class RdpConnectionLauncherTests
             Process.Start(new ProcessStartInfo("cmd.exe", "/c exit") { UseShellExecute = false, CreateNoWindow = true });
     }
 
+    private sealed class ThrowingRunner : IProcessRunner
+    {
+        public Process? Start(ProcessStartInfo _) => throw new InvalidOperationException("start failed");
+    }
+
     [Fact]
     public async Task Launch_AfterExit_DeletesTempFileAndRevokesEndpointCredential()
     {
@@ -36,6 +41,22 @@ public sealed class RdpConnectionLauncherTests
 
         var tempDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RemoteDesktopManager", "Temp");
         Assert.Empty(Directory.EnumerateFiles(tempDir, $"{profile.Id:N}-*.rdp"));
+    }
+
+    [Fact]
+    public async Task Launch_WhenProcessStartFails_RevokesEndpointCredentialAndDeletesTempFile()
+    {
+        var credentials = new FakeCredentialService { HasAppCredential = true };
+        var launcher = new RdpConnectionLauncher(new RdpFileCodec(), credentials, new ThrowingRunner());
+        var profile = new RemoteProfile { Name = "测试", Host = "example.invalid", Port = 3389 };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => launcher.LaunchAsync(profile));
+
+        Assert.Contains(credentials.Activations, a => a.Id == profile.Id && a.Host == profile.Host);
+        Assert.Contains(credentials.Revocations, r => r.Id == profile.Id && r.Host == profile.Host && r.Port == profile.Port);
+        var tempDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RemoteDesktopManager", "Temp");
+        if (Directory.Exists(tempDir))
+            Assert.Empty(Directory.EnumerateFiles(tempDir, $"{profile.Id:N}-*.rdp"));
     }
 
     private static async Task<bool> WaitUntilAsync(Func<bool> condition, TimeSpan timeout)

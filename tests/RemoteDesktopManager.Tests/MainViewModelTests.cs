@@ -78,4 +78,76 @@ public sealed class MainViewModelTests
         Assert.Equal(0, vm.OnlineCount);
         Assert.Equal(1, vm.OfflineCount);
     }
+
+    [Fact]
+    public async Task SelectedEmptyGroup_ReportsFilteredEmptyState()
+    {
+        var emptyGroup = new RemoteGroup { Name = "空分组" };
+        var data = new AppData
+        {
+            AutoRefreshSeconds = 0,
+            Groups = [emptyGroup],
+            Profiles = [new RemoteProfile { Name = "A", Host = "a" }]
+        };
+        var vm = CreateViewModel(data);
+        await vm.InitializeAsync();
+
+        vm.SelectedGroup = vm.GroupFilters.Single(g => g.Id == emptyGroup.Id);
+
+        Assert.Equal(1, vm.TotalCount);
+        Assert.Equal(0, vm.FilteredCount);
+        Assert.False(vm.HasNoProfiles);
+        Assert.True(vm.HasNoFilteredProfiles);
+    }
+
+    [Fact]
+    public async Task RebuildRows_AfterSave_PreservesSelectedGroup()
+    {
+        var group = new RemoteGroup { Name = "生产" };
+        var existing = new RemoteProfile { Name = "A", Host = "a", GroupId = group.Id };
+        var data = new AppData { AutoRefreshSeconds = 0, Groups = [group], Profiles = [existing] };
+        var vm = CreateViewModel(data);
+        await vm.InitializeAsync();
+        vm.SelectedGroup = vm.GroupFilters.Single(g => g.Id == group.Id);
+
+        await vm.SaveProfileAsync(new RemoteProfile { Name = "B", Host = "b" }, null);
+
+        Assert.Equal(group.Id, vm.SelectedGroup?.Id);
+    }
+
+    [Fact]
+    public async Task SetThemeAsync_PersistsTheme()
+    {
+        var store = new FakeStore { Data = new AppData { AutoRefreshSeconds = 0 } };
+        var vm = new MainViewModel(store, new FixedProbe(OnlineStatus.Online), new FakeCredentialService(),
+            new NoopLauncher(), new DataExchangeService(new RdpFileCodec()));
+        await vm.InitializeAsync();
+
+        await vm.SetThemeAsync("Dark");
+
+        Assert.Equal("Dark", store.Data.Theme);
+        Assert.Equal("主题：深色", vm.ThemeLabel);
+    }
+
+    [Fact]
+    public async Task DeleteProfilesAsync_DeletesEverySelectedProfileAndClearsCredentials()
+    {
+        var profiles = new[]
+        {
+            new RemoteProfile { Name = "A", Host = "a" },
+            new RemoteProfile { Name = "B", Host = "b" },
+            new RemoteProfile { Name = "C", Host = "c" }
+        };
+        var store = new FakeStore { Data = new AppData { AutoRefreshSeconds = 0, Profiles = [.. profiles] } };
+        var credentials = new FakeCredentialService();
+        var vm = new MainViewModel(store, new FixedProbe(OnlineStatus.Online), credentials,
+            new NoopLauncher(), new DataExchangeService(new RdpFileCodec()));
+        await vm.InitializeAsync();
+
+        await vm.DeleteProfilesAsync(vm.Rows.Take(2).ToList());
+
+        Assert.Single(store.Data.Profiles);
+        Assert.Equal(profiles[2].Id, store.Data.Profiles[0].Id);
+        Assert.Equal(2, credentials.Clears.Count);
+    }
 }

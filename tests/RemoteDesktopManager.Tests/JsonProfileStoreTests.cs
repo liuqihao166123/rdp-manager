@@ -75,4 +75,39 @@ public sealed class JsonProfileStoreTests
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
     }
+
+    [Fact]
+    public async Task Load_MigratesOlderSchemaAndNormalizesDefaults()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "RdpManagerTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "profiles.json");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(path, """
+                {
+                  "schemaVersion": 0,
+                  "theme": "Unexpected",
+                  "autoRefreshSeconds": -5,
+                  "groups": [{ "name": "生产" }],
+                  "profiles": [{ "name": "A", "host": "server" }]
+                }
+                """);
+            var store = new JsonProfileStore(path);
+
+            var loaded = await store.LoadAsync();
+
+            Assert.Equal(AppData.CurrentSchemaVersion, loaded.SchemaVersion);
+            Assert.Equal("System", loaded.Theme);
+            Assert.Equal(0, loaded.AutoRefreshSeconds);
+            Assert.Single(loaded.Groups);
+            Assert.Single(loaded.Profiles);
+            Assert.Null(store.LastRecoveryNotice);
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
 }

@@ -34,11 +34,7 @@ public sealed class JsonProfileStore : IProfileStore
             await using var stream = File.OpenRead(_filePath);
             var data = await JsonSerializer.DeserializeAsync<AppData>(stream, SerializerOptions, cancellationToken)
                 ?? throw new InvalidDataException("配置文件内容为空。");
-            if (data.SchemaVersion != AppData.CurrentSchemaVersion)
-                throw new InvalidDataException($"不支持的配置版本：{data.SchemaVersion}。");
-            data.Profiles ??= [];
-            data.Groups ??= [];
-            return data;
+            return Migrate(data);
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException)
         {
@@ -47,6 +43,36 @@ public sealed class JsonProfileStore : IProfileStore
             LastRecoveryNotice = QuarantineCorruptFile(ex);
             return new AppData();
         }
+    }
+
+    private static AppData Migrate(AppData data)
+    {
+        if (data.SchemaVersion > AppData.CurrentSchemaVersion)
+            throw new InvalidDataException($"不支持的配置版本：{data.SchemaVersion}。");
+
+        data.Profiles ??= [];
+        data.Groups ??= [];
+        data.Theme = data.Theme is "System" or "Light" or "Dark" ? data.Theme : "System";
+        if (data.AutoRefreshSeconds < 0) data.AutoRefreshSeconds = 0;
+        data.SchemaVersion = AppData.CurrentSchemaVersion;
+
+        foreach (var profile in data.Profiles)
+        {
+            profile.Tags ??= [];
+            profile.Options ??= new RdpOptions();
+            profile.ExtraProperties ??= [];
+            profile.Notes ??= string.Empty;
+            profile.Username ??= string.Empty;
+            profile.Name ??= string.Empty;
+            profile.Host ??= string.Empty;
+        }
+
+        foreach (var group in data.Groups)
+        {
+            group.Name ??= string.Empty;
+        }
+
+        return data;
     }
 
     private string QuarantineCorruptFile(Exception cause)
