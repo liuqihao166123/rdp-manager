@@ -17,7 +17,11 @@ $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
 & $dotnet test (Join-Path $root 'RemoteDesktopManager.sln') --no-restore -c $Configuration
 
 if ($Publish) {
-    & $dotnet publish (Join-Path $root 'src\RemoteDesktopManager.App\RemoteDesktopManager.App.csproj') `
+    $appProject = Join-Path $root 'src\RemoteDesktopManager.App\RemoteDesktopManager.App.csproj'
+    & $dotnet restore $appProject --runtime win-x64 `
+        -p:SelfContained=true -p:PublishReadyToRun=true `
+        --configfile (Join-Path $root 'NuGet.Config')
+    & $dotnet publish $appProject `
         --no-restore -c Release -r win-x64 --self-contained true `
         -p:PublishSingleFile=false -p:PublishReadyToRun=true `
         -o (Join-Path $root 'artifacts\publish\win-x64')
