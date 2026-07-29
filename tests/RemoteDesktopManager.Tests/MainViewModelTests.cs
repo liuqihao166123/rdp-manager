@@ -376,6 +376,76 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task CheckForUpdatesAsync_PendingCheckShowsCheckingState()
+    {
+        var gate = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = new FakeUpdateService { Gate = gate };
+        var vm = CreateViewModel(new AppData(), updates: updates);
+
+        var pending = vm.CheckForUpdatesAsync(manual: true);
+        await WaitForCallsAsync(updates, 1);
+
+        Assert.True(vm.IsCheckingForUpdates);
+        Assert.False(vm.CanCheckForUpdates);
+        Assert.Equal("正在检测更新…", vm.UpdateLabel);
+
+        gate.SetResult(null);
+        await pending;
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_AutomaticFailureAfterAvailablePreservesAvailableStateAndNotice()
+    {
+        var update = Update("2.0.0");
+        var updates = new FakeUpdateService { Result = UpdateCheckResult.Available(update) };
+        var vm = CreateViewModel(new AppData(), updates: updates);
+        await vm.CheckForUpdatesAsync(manual: false);
+        vm.Notice = "原提示";
+        updates.Result = UpdateCheckResult.Failure("网络不可用");
+
+        var result = await vm.CheckForUpdatesAsync(manual: false);
+
+        Assert.Null(result);
+        Assert.True(vm.HasAvailableUpdate);
+        Assert.Same(update, vm.AvailableUpdate);
+        Assert.Equal($"发现新版本 {update.VersionText}", vm.UpdateLabel);
+        Assert.Equal("原提示", vm.Notice);
+    }
+
+    [Fact]
+    public async Task CancelBackgroundWork_WhenServiceIgnoresCancellation_DoesNotProcessReturnedCurrent()
+    {
+        var gate = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = new FakeUpdateService
+        {
+            Gate = gate,
+            IgnoreCancellation = true,
+            Result = UpdateCheckResult.Current()
+        };
+        var vm = CreateViewModel(new AppData(), updates: updates);
+        vm.Notice = "原提示";
+        var pending = vm.CheckForUpdatesAsync(manual: true);
+        await WaitForCallsAsync(updates, 1);
+
+        vm.CancelBackgroundWork();
+        gate.SetResult(null);
+        var result = await pending;
+
+        Assert.Null(result);
+        Assert.False(vm.IsCheckingForUpdates);
+        Assert.Equal("检测更新", vm.UpdateLabel);
+        Assert.Equal("原提示", vm.Notice);
+    }
+
+    private static async Task WaitForCallsAsync(FakeUpdateService updates, int expected)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(1);
+        while (updates.Calls < expected && DateTime.UtcNow < deadline)
+            await Task.Yield();
+        Assert.Equal(expected, updates.Calls);
+    }
+
+    [Fact]
     public void CurrentVersionText_IsNonEmptyAndSafeToRead()
     {
         var vm = CreateViewModel(new AppData());

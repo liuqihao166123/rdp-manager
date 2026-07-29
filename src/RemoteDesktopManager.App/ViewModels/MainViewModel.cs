@@ -165,9 +165,11 @@ public sealed class MainViewModel : ObservableObject
         _updateCts = cts;
         IsCheckingForUpdates = true;
         _updateLabelResetTimer.Stop();
+        UpdateLabel = "正在检测更新…";
         try
         {
             var result = await _updates.CheckLatestAsync(CurrentVersion, cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
             switch (result.Status)
             {
                 case UpdateCheckStatus.UpdateAvailable:
@@ -191,12 +193,12 @@ public sealed class MainViewModel : ObservableObject
                     }
                     else
                     {
-                        UpdateLabel = "检测更新";
+                        ResetUpdateLabel();
                     }
                     return null;
 
                 case UpdateCheckStatus.Failed:
-                    UpdateLabel = "检测更新";
+                    ResetUpdateLabel();
                     if (manual)
                         Notice = $"检查更新失败：{result.ErrorMessage}";
                     return null;
@@ -207,7 +209,13 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
+            ResetUpdateLabel();
             return null;
+        }
+        catch
+        {
+            ResetUpdateLabel();
+            throw;
         }
         finally
         {

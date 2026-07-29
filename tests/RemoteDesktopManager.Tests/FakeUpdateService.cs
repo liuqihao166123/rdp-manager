@@ -8,6 +8,7 @@ internal sealed class FakeUpdateService : IUpdateService
     public UpdateCheckResult Result { get; set; } = UpdateCheckResult.Current();
     public int Calls { get; private set; }
     public TaskCompletionSource<object?>? Gate { get; set; }
+    public bool IgnoreCancellation { get; set; }
     public CancellationToken LastToken { get; private set; }
 
     public async Task<UpdateCheckResult> CheckLatestAsync(
@@ -17,7 +18,12 @@ internal sealed class FakeUpdateService : IUpdateService
         Calls++;
         LastToken = cancellationToken;
         if (Gate is not null)
-            await Gate.Task.WaitAsync(cancellationToken);
+        {
+            if (IgnoreCancellation)
+                await Gate.Task;
+            else
+                await Gate.Task.WaitAsync(cancellationToken);
+        }
         return Result;
     }
 }
