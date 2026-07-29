@@ -11,6 +11,7 @@ namespace RemoteDesktopManager.App;
 public partial class MainWindow : Window
 {
     private readonly MainViewModel _viewModel;
+    private readonly UpdateReleasePageLauncher _updateReleasePageLauncher = new();
     private bool _initialized;
 
     public MainWindow(MainViewModel viewModel)
@@ -27,6 +28,7 @@ public partial class MainWindow : Window
         _initialized = true;
         await RunAsync(_viewModel.InitializeAsync, "加载配置失败");
         App.ApplyThemePreference(_viewModel.Data.Theme);
+        await CheckForUpdatesAndShowAsync(manual: false);
     }
 
     protected override void OnClosed(EventArgs e)
@@ -124,6 +126,45 @@ public partial class MainWindow : Window
     }
 
     private async void ToggleAutoRefresh_OnClick(object sender, RoutedEventArgs e) => await RunAsync(_viewModel.ToggleAutoRefreshAsync, "切换自动刷新失败");
+
+    private async void CheckForUpdates_OnClick(object sender, RoutedEventArgs e) =>
+        await CheckForUpdatesAndShowAsync(manual: true);
+
+    private async Task CheckForUpdatesAndShowAsync(bool manual)
+    {
+        try
+        {
+            var info = await _viewModel.CheckForUpdatesAsync(manual);
+            if (info is null) return;
+
+            var updateWindow = new UpdateWindow(info, _viewModel.CurrentVersionText) { Owner = this };
+            updateWindow.ShowDialog();
+
+            switch (updateWindow.Action)
+            {
+                case UpdateWindowAction.IgnoreVersion:
+                    await _viewModel.IgnoreUpdateAsync(info);
+                    break;
+                case UpdateWindowAction.OpenReleasePage:
+                    _updateReleasePageLauncher.Open(info.ReleasePage);
+                    break;
+                case UpdateWindowAction.Later:
+                    break;
+                default:
+                    throw new InvalidOperationException($"未知的更新窗口操作：{updateWindow.Action}");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!manual) return;
+            _viewModel.Notice = $"检查更新失败：{ex.Message}";
+            ThemedMessageBox.Show(this, ex.Message, "检查更新失败", image: MessageBoxImage.Error,
+                primaryText: "关闭", primaryGlyph: "");
+        }
+    }
 
     private async void Import_OnClick(object sender, RoutedEventArgs e)
     {

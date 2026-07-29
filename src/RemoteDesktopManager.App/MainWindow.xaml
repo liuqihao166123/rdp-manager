@@ -172,6 +172,38 @@
                             <TextBlock Grid.Column="2" Text="›" FontSize="19" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"/>
                         </Grid>
                     </Button>
+                    <Button Style="{StaticResource SidebarUtilityButton}" Click="CheckForUpdates_OnClick"
+                            IsEnabled="{Binding CanCheckForUpdates}" ToolTip="检查 GitHub Releases 上的新版本">
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <Border Width="22" Height="22" CornerRadius="6" Background="{DynamicResource SurfaceBrush}" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE895;" FontSize="13" HorizontalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource FluentIcon}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasAvailableUpdate}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                            <TextBlock Grid.Column="1" Text="{Binding UpdateLabel}" VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasAvailableUpdate}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Grid.Column="2" Text="›" FontSize="19" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
