@@ -231,6 +231,102 @@ public sealed class GitHubUpdateServiceTests
     }
 
     [Fact]
+    public async Task CheckLatestAsync_AcceptsValidJsonExactlyAtResponseLimit()
+    {
+        var emptyBodyPayload = ReleaseJson(
+            "2.0.0",
+            "https://github.com/liuqihao166123/rdp-manager/releases/tag/v2.0.0",
+            body: string.Empty);
+        var paddingLength = MaxResponseBytes - Encoding.UTF8.GetByteCount(emptyBodyPayload);
+        Assert.True(paddingLength > 0);
+        var payload = ReleaseJson(
+            "2.0.0",
+            "https://github.com/liuqihao166123/rdp-manager/releases/tag/v2.0.0",
+            body: new string('x', paddingLength));
+        Assert.Equal(MaxResponseBytes, Encoding.UTF8.GetByteCount(payload));
+        using var httpClient = CreateHttpClient(_ => JsonResponse(payload));
+        var service = new GitHubUpdateService(httpClient);
+
+        var result = await service.CheckLatestAsync(new Version(1, 0, 0));
+
+        Assert.Equal(UpdateCheckStatus.UpdateAvailable, result.Status);
+    }
+
+    [Fact]
+    public async Task CheckLatestAsync_MapsStreamIOExceptionAndDisposesResponseContentAndStream()
+    {
+        var stream = new ThrowingReadStream();
+        var content = new TrackingStreamContent(stream);
+        using var httpClient = CreateHttpClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = content
+        });
+        var service = new GitHubUpdateService(httpClient);
+
+        var result = await service.CheckLatestAsync(new Version(1, 0, 0));
+
+        Assert.Equal("读取更新服务响应失败。", result.ErrorMessage);
+        Assert.Equal(UpdateCheckStatus.Failed, result.Status);
+        Assert.True(content.IsDisposed);
+        Assert.True(stream.IsDisposed);
+    }
+
+    [Fact]
+    public async Task CheckLatestAsync_DisposesResponseContentAndStreamAfterSuccess()
+    {
+        var stream = new TrackingMemoryStream(Encoding.UTF8.GetBytes(ReleaseJson(
+            "2.0.0",
+            "https://github.com/liuqihao166123/rdp-manager/releases/tag/v2.0.0")));
+        var content = new TrackingStreamContent(stream);
+        using var httpClient = CreateHttpClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = content
+        });
+        var service = new GitHubUpdateService(httpClient);
+
+        var result = await service.CheckLatestAsync(new Version(1, 0, 0));
+
+        Assert.Equal(UpdateCheckStatus.UpdateAvailable, result.Status);
+        Assert.True(content.IsDisposed);
+        Assert.True(stream.IsDisposed);
+    }
+
+    [Fact]
+    public async Task CheckLatestAsync_PropagatesCallerCancellationDuringStreamRead()
+    {
+        var stream = new WaitingReadStream();
+        using var content = new TrackingStreamContent(stream);
+        using var httpClient = CreateHttpClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = content
+        });
+        var service = new GitHubUpdateService(httpClient);
+        using var cancellationSource = new CancellationTokenSource();
+
+        var checkTask = service.CheckLatestAsync(new Version(1, 0, 0), cancellationSource.Token);
+        await stream.ReadStarted;
+        cancellationSource.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => checkTask);
+    }
+
+    [Fact]
+    public async Task CheckLatestAsync_MapsHttpClientTimeout()
+    {
+        using var httpClient = CreateHttpClient(async (_, cancellationToken) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable");
+        });
+        httpClient.Timeout = TimeSpan.FromMilliseconds(50);
+        var service = new GitHubUpdateService(httpClient);
+
+        var result = await service.CheckLatestAsync(new Version(1, 0, 0));
+
+        AssertFailureContains(result, "超时");
+    }
+
+    [Fact]
     public async Task CheckLatestAsync_UsesResponseHeadersRead()
     {
         using var content = new BufferingForbiddenContent(Encoding.UTF8.GetBytes(ReleaseJson(
@@ -349,6 +445,106 @@ public sealed class GitHubUpdateServiceTests
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken) => responseFactory(request, cancellationToken);
+    }
+
+    private sealed class TrackingMemoryStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public bool IsDisposed { get; private set; }
+
+        protected override void Dispose(bool disposing)
+        {
+            IsDisposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class ThrowingReadStream : Stream
+    {
+        public bool IsDisposed { get; private set; }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(new IOException("sensitive disk details"));
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException();
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            IsDisposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class WaitingReadStream : Stream
+    {
+        private readonly TaskCompletionSource _readStarted =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task ReadStarted => _readStarted.Task;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            _readStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class TrackingStreamContent(Stream stream) : HttpContent
+    {
+        public bool IsDisposed { get; private set; }
+
+        protected override Task SerializeToStreamAsync(Stream target, TransportContext? context) =>
+            throw new InvalidOperationException("Response content must not be buffered by HttpClient.");
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override Task<Stream> CreateContentReadStreamAsync() => Task.FromResult(stream);
+
+        protected override void Dispose(bool disposing)
+        {
+            IsDisposed = true;
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                stream.Dispose();
+            }
+        }
     }
 
     private sealed class NonSeekableMemoryStream(byte[] bytes) : MemoryStream(bytes)

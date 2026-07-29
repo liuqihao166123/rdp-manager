@@ -74,6 +74,10 @@ public sealed class GitHubUpdateService(HttpClient httpClient) : IUpdateService
         {
             return UpdateCheckResult.Failure("无法连接到 GitHub，请稍后重试。");
         }
+        catch (IOException)
+        {
+            return UpdateCheckResult.Failure("读取更新服务响应失败。");
+        }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return UpdateCheckResult.Failure("连接 GitHub 超时，请稍后重试。");
