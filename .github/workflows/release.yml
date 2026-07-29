@@ -40,10 +40,10 @@ jobs:
         id: inno
         shell: pwsh
         env:
-          INNO_SETUP_URL: https://files.jrsoftware.org/is/6/innosetup-6.7.1.exe
-          INNO_SETUP_SHA256: 4D11E8050B6185E0D49BD9E8CC661A7A59F44959A621D31D11033124C4E8A7B0
+          INNO_SETUP_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe
+          INNO_SETUP_SHA256: 9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732
         run: |
-          $installerPath = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.1.exe'
+          $installerPath = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
           Invoke-WebRequest -Uri $env:INNO_SETUP_URL -OutFile $installerPath
 
           $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash
