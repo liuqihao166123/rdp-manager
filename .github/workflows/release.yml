@@ -58,7 +58,10 @@ jobs:
               throw "Invalid Inno Setup signature: status=$($signature.Status), signer=$signerSubject"
           }
 
-          $process = Start-Process -FilePath $installerPath -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
+          $process = Start-Process -FilePath $installerPath -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/RESTARTEXITCODE=3010', '/SP-' -Wait -PassThru
+          if ($process.ExitCode -eq 3010) {
+              throw "安装 Inno Setup 需要重启，停止发布。"
+          }
           if ($process.ExitCode -ne 0) {
               throw "Inno Setup installation failed with exit code $($process.ExitCode)."
           }
