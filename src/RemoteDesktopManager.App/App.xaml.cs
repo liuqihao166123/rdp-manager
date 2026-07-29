@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -13,6 +14,7 @@ using RemoteDesktopManager.Infrastructure.Network;
 using RemoteDesktopManager.Infrastructure.Rdp;
 using RemoteDesktopManager.Infrastructure.Security;
 using RemoteDesktopManager.Infrastructure.Storage;
+using RemoteDesktopManager.Infrastructure.Updates;
 
 namespace RemoteDesktopManager.App;
 
@@ -37,6 +39,9 @@ public partial class App : Application
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IRdpConnectionLauncher, RdpConnectionLauncher>();
         services.AddSingleton<IDataExchangeService, DataExchangeService>();
+        var updateHttpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        services.AddSingleton(updateHttpClient);
+        services.AddSingleton<IUpdateService, GitHubUpdateService>();
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<MainWindow>();
         Services = services.BuildServiceProvider();
