@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if ($Tag -notmatch '^v(?<version>\d+\.\d+\.\d+)$') {
+if ($Tag -cnotmatch '^v(?<version>[0-9]+\.[0-9]+\.[0-9]+)$') {
     throw "Release tag must strictly match vMAJOR.MINOR.PATCH: ${Tag}"
 }
 
@@ -29,9 +29,9 @@ $projectVersion = $projectVersion.Trim()
 
 $installerText = Get-Content -LiteralPath $InstallerPath -Raw
 $installerDefinitionPattern = '(?m)^\s*#define\s+MyAppVersion\b.*$'
-$installerDefinitions = [regex]::Matches($installerText, $installerDefinitionPattern)
-$installerVersionPattern = '^\s*#define\s+MyAppVersion\s+"(?<version>\d+\.\d+\.\d+)"\s*$'
-if ($installerDefinitions.Count -ne 1 -or $installerDefinitions[0].Value -notmatch $installerVersionPattern) {
+$installerDefinitions = [regex]::Matches($installerText, $installerDefinitionPattern, [System.Text.RegularExpressions.RegexOptions]::Multiline)
+$installerVersionPattern = '^\s*#define\s+MyAppVersion\s+"(?<version>[0-9]+\.[0-9]+\.[0-9]+)"\s*$'
+if ($installerDefinitions.Count -ne 1 -or $installerDefinitions[0].Value -cnotmatch $installerVersionPattern) {
     throw "The installer must contain exactly one '#define MyAppVersion `"x.y.z`"' line; found $($installerDefinitions.Count): $InstallerPath"
 }
 
