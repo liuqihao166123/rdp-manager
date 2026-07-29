@@ -27,9 +27,31 @@ public sealed class MainViewModelTests
         public Task LaunchAsync(RemoteProfile profile, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
-    private static MainViewModel CreateViewModel(AppData data, OnlineStatus probeStatus = OnlineStatus.Online) =>
+    private sealed class ThrowOnceUpdateService : IUpdateService
+    {
+        public int Calls { get; private set; }
+
+        public Task<UpdateCheckResult> CheckLatestAsync(Version currentVersion, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            if (Calls == 1) throw new InvalidOperationException("unexpected");
+            return Task.FromResult(UpdateCheckResult.Current());
+        }
+    }
+
+    private static MainViewModel CreateViewModel(
+        AppData data,
+        OnlineStatus probeStatus = OnlineStatus.Online,
+        FakeUpdateService? updates = null) =>
         new(new FakeStore { Data = data }, new FixedProbe(probeStatus), new FakeCredentialService(),
-            new NoopLauncher(), new DataExchangeService(new RdpFileCodec()));
+            new NoopLauncher(), new DataExchangeService(new RdpFileCodec()), updates ?? new FakeUpdateService());
+
+    private static UpdateInfo Update(string version) => new(
+        Version.Parse(version),
+        $"版本 {version}",
+        "更新说明",
+        DateTimeOffset.Parse("2026-07-29T00:00:00Z"),
+        new Uri("https://example.com/releases/latest"));
 
     [Fact]
     public async Task FindConflict_MatchesSameHostPortUser_IgnoringCaseAndTrailingDot()
@@ -120,7 +142,7 @@ public sealed class MainViewModelTests
     {
         var store = new FakeStore { Data = new AppData { AutoRefreshSeconds = 0 } };
         var vm = new MainViewModel(store, new FixedProbe(OnlineStatus.Online), new FakeCredentialService(),
-            new NoopLauncher(), new DataExchangeService(new RdpFileCodec()));
+            new NoopLauncher(), new DataExchangeService(new RdpFileCodec()), new FakeUpdateService());
         await vm.InitializeAsync();
 
         await vm.SetThemeAsync("Dark");
@@ -141,7 +163,7 @@ public sealed class MainViewModelTests
         var store = new FakeStore { Data = new AppData { AutoRefreshSeconds = 0, Profiles = [.. profiles] } };
         var credentials = new FakeCredentialService();
         var vm = new MainViewModel(store, new FixedProbe(OnlineStatus.Online), credentials,
-            new NoopLauncher(), new DataExchangeService(new RdpFileCodec()));
+            new NoopLauncher(), new DataExchangeService(new RdpFileCodec()), new FakeUpdateService());
         await vm.InitializeAsync();
 
         await vm.DeleteProfilesAsync(vm.Rows.Take(2).ToList());
@@ -149,5 +171,217 @@ public sealed class MainViewModelTests
         Assert.Single(store.Data.Profiles);
         Assert.Equal(profiles[2].Id, store.Data.Profiles[0].Id);
         Assert.Equal(2, credentials.Clears.Count);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_AutomaticAvailable_ReturnsUpdateAndSetsState()
+    {
+        var update = Update("2.0.0");
+        var updates = new FakeUpdateService { Result = UpdateCheckResult.Available(update) };
+        var vm = CreateViewModel(new AppData(), updates: updates);
+
+        var result = await vm.CheckForUpdatesAsync(manual: false);
+
+        Assert.Same(update, result);
+        Assert.True(vm.HasAvailableUpdate);
+        Assert.Same(update, vm.AvailableUpdate);
+        Assert.Contains(update.VersionText, vm.UpdateLabel);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_AutomaticIgnored_ReturnsNullButKeepsAvailableState()
+    {
+        var update = Update("2.0.0");
+        var updates = new FakeUpdateService { Result = UpdateCheckResult.Available(update) };
+        var vm = CreateViewModel(new AppData { IgnoredUpdateVersion = update.VersionText }, updates: updates);
+        await vm.InitializeAsync();
+
+        var result = await vm.CheckForUpdatesAsync(manual: false);
+
+        Assert.Null(result);
+        Assert.True(vm.HasAvailableUpdate);
+        Assert.Same(update, vm.AvailableUpdate);
+        Assert.Contains(update.VersionText, vm.UpdateLabel);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_ManualIgnored_ReturnsUpdate()
+    {
+        var update = Update("2.0.0");
+        var updates = new FakeUpdateService { Result = UpdateCheckResult.Available(update) };
+        var vm = CreateViewModel(new AppData { IgnoredUpdateVersion = update.VersionText }, updates: updates);
+        await vm.InitializeAsync();
+
+        var result = await vm.CheckForUpdatesAsync(manual: true);
+
+        Assert.Same(update, result);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_AutomaticFailure_DoesNotChangeNotice()
+    {
+        var updates = new FakeUpdateService { Result = UpdateCheckResult.Failure("网络不可用") };
+        var vm = CreateViewModel(new AppData(), updates: updates);
+        vm.Notice = "原提示";
+
+        var result = await vm.CheckForUpdatesAsync(manual: false);
+
+        Assert.Null(result);
+        Assert.Equal("原提示", vm.Notice);
+        Assert.Equal("检测更新", vm.UpdateLabel);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_ManualFailure_ShowsFriendlyNotice()
+    {
+        var updates = new FakeUpdateService { Result = UpdateCheckResult.Failure("网络不可用") };
+        var vm = CreateViewModel(new AppData(), updates: updates);
+
+        var result = await vm.CheckForUpdatesAsync(manual: true);
+
+        Assert.Null(result);
+        Assert.Contains("网络不可用", vm.Notice);
+        Assert.Contains("更新", vm.Notice);
+        Assert.Equal("检测更新", vm.UpdateLabel);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_ManualCurrent_ShowsVersionAndTemporaryLabel()
+    {
+        var vm = CreateViewModel(new AppData());
+
+        var result = await vm.CheckForUpdatesAsync(manual: true);
+
+        Assert.Null(result);
+        Assert.Equal("当前已是最新版", vm.UpdateLabel);
+        Assert.Contains(vm.CurrentVersionText, vm.Notice);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_ConcurrentCallReturnsImmediatelyAndOnlyCallsServiceOnce()
+    {
+        var gate = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = new FakeUpdateService { Gate = gate };
+        var vm = CreateViewModel(new AppData(), updates: updates);
+
+        var first = vm.CheckForUpdatesAsync(manual: true);
+        var second = vm.CheckForUpdatesAsync(manual: true);
+        var completed = await Task.WhenAny(second, Task.Delay(TimeSpan.FromSeconds(1)));
+
+        Assert.Same(second, completed);
+        Assert.Null(await second);
+        Assert.Equal(1, updates.Calls);
+        Assert.True(vm.IsCheckingForUpdates);
+
+        gate.SetResult(null);
+        await first;
+        Assert.False(vm.IsCheckingForUpdates);
+    }
+
+    [Fact]
+    public async Task CancelBackgroundWork_CancelsPendingUpdateCheckAndResetsState()
+    {
+        var updates = new FakeUpdateService
+        {
+            Gate = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var vm = CreateViewModel(new AppData(), updates: updates);
+        var pending = vm.CheckForUpdatesAsync(manual: true);
+
+        vm.CancelBackgroundWork();
+        var result = await pending;
+
+        Assert.Null(result);
+        Assert.True(updates.LastToken.IsCancellationRequested);
+        Assert.False(vm.IsCheckingForUpdates);
+        Assert.True(vm.CanCheckForUpdates);
+    }
+
+    [Fact]
+    public async Task IgnoreUpdateAsync_PersistsExactVersionAndExplainsFutureReminder()
+    {
+        var store = new FakeStore { Data = new AppData() };
+        var vm = new MainViewModel(store, new FixedProbe(OnlineStatus.Online), new FakeCredentialService(),
+            new NoopLauncher(), new DataExchangeService(new RdpFileCodec()), new FakeUpdateService());
+        var update = Update("2.0.0");
+
+        await vm.IgnoreUpdateAsync(update);
+
+        Assert.Equal(update.VersionText, store.Data.IgnoredUpdateVersion);
+        Assert.Contains(update.VersionText, vm.Notice);
+        Assert.Contains("更高版本", vm.Notice);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_OldIgnoredVersionDoesNotBlockHigherVersion()
+    {
+        var update = Update("2.1.0");
+        var updates = new FakeUpdateService { Result = UpdateCheckResult.Available(update) };
+        var vm = CreateViewModel(new AppData { IgnoredUpdateVersion = "2.0.0" }, updates: updates);
+        await vm.InitializeAsync();
+
+        var result = await vm.CheckForUpdatesAsync(manual: false);
+
+        Assert.Same(update, result);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_CurrentAfterAvailableClearsAvailableState()
+    {
+        var update = Update("2.0.0");
+        var updates = new FakeUpdateService { Result = UpdateCheckResult.Available(update) };
+        var vm = CreateViewModel(new AppData(), updates: updates);
+        await vm.CheckForUpdatesAsync(manual: false);
+        updates.Result = UpdateCheckResult.Current();
+
+        await vm.CheckForUpdatesAsync(manual: false);
+
+        Assert.False(vm.HasAvailableUpdate);
+        Assert.Null(vm.AvailableUpdate);
+        Assert.Equal("检测更新", vm.UpdateLabel);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_UnexpectedExceptionPropagatesAndReleasesGate()
+    {
+        var updates = new ThrowOnceUpdateService();
+        var vm = new MainViewModel(new FakeStore(), new FixedProbe(OnlineStatus.Online), new FakeCredentialService(),
+            new NoopLauncher(), new DataExchangeService(new RdpFileCodec()), updates);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => vm.CheckForUpdatesAsync(manual: true));
+        var second = await vm.CheckForUpdatesAsync(manual: true);
+
+        Assert.Null(second);
+        Assert.Equal(2, updates.Calls);
+        Assert.False(vm.IsCheckingForUpdates);
+        Assert.True(vm.CanCheckForUpdates);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_AfterCancellationCanCheckAgain()
+    {
+        var gate = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = new FakeUpdateService { Gate = gate };
+        var vm = CreateViewModel(new AppData(), updates: updates);
+        var pending = vm.CheckForUpdatesAsync(manual: false);
+        vm.CancelBackgroundWork();
+        await pending;
+        updates.Gate = null;
+
+        var result = await vm.CheckForUpdatesAsync(manual: false);
+
+        Assert.Null(result);
+        Assert.Equal(2, updates.Calls);
+        Assert.False(vm.IsCheckingForUpdates);
+    }
+
+    [Fact]
+    public void CurrentVersionText_IsNonEmptyAndSafeToRead()
+    {
+        var vm = CreateViewModel(new AppData());
+
+        Assert.NotNull(vm.CurrentVersion);
+        Assert.Equal(4, vm.CurrentVersion.ToString().Split('.').Length);
+        Assert.False(string.IsNullOrWhiteSpace(vm.CurrentVersionText));
     }
 }

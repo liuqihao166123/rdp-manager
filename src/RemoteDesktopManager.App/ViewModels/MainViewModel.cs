@@ -17,10 +17,14 @@ public sealed class MainViewModel : ObservableObject
     private readonly ICredentialService _credentials;
     private readonly IRdpConnectionLauncher _launcher;
     private readonly IDataExchangeService _exchange;
+    private readonly IUpdateService _updates;
     private readonly SemaphoreSlim _probeLimit = new(8);
+    private readonly SemaphoreSlim _updateGate = new(1, 1);
     private readonly DispatcherTimer _searchDebounce;
     private readonly DispatcherTimer _autoRefreshTimer;
+    private readonly DispatcherTimer _updateLabelResetTimer;
     private CancellationTokenSource? _refreshCts;
+    private CancellationTokenSource? _updateCts;
     private AppData _data = new();
     private string _searchText = string.Empty;
     private GroupFilterItem? _selectedGroup;
@@ -31,6 +35,9 @@ public sealed class MainViewModel : ObservableObject
     private int _offlineCount;
     private int _filteredCount;
     private string _trimmedSearchText = string.Empty;
+    private string _updateLabel = "检测更新";
+    private bool _isChecking;
+    private UpdateInfo? _availableUpdate;
 
     public ObservableCollection<ProfileRowViewModel> Rows { get; } = [];
     public ObservableCollection<GroupFilterItem> GroupFilters { get; } = [];
@@ -63,6 +70,29 @@ public sealed class MainViewModel : ObservableObject
     public int OfflineCount => _offlineCount;
     public IReadOnlyList<RemoteGroup> Groups => _data.Groups;
     public AppData Data => _data;
+    public string UpdateLabel { get => _updateLabel; private set => SetProperty(ref _updateLabel, value); }
+    public bool IsCheckingForUpdates
+    {
+        get => _isChecking;
+        private set
+        {
+            if (!SetProperty(ref _isChecking, value)) return;
+            OnPropertyChanged(nameof(CanCheckForUpdates));
+        }
+    }
+    public bool CanCheckForUpdates => !IsCheckingForUpdates;
+    public bool HasAvailableUpdate => AvailableUpdate is not null;
+    public UpdateInfo? AvailableUpdate
+    {
+        get => _availableUpdate;
+        private set
+        {
+            if (!SetProperty(ref _availableUpdate, value)) return;
+            OnPropertyChanged(nameof(HasAvailableUpdate));
+        }
+    }
+    public Version CurrentVersion { get; } = NormalizeVersion(typeof(MainViewModel).Assembly.GetName().Version);
+    public string CurrentVersionText => FormatVersion(CurrentVersion);
 
     /// <summary>自动刷新开关的侧栏文案，随当前设置变化。</summary>
     public string AutoRefreshLabel => _data.AutoRefreshSeconds > 0
@@ -75,13 +105,20 @@ public sealed class MainViewModel : ObservableObject
         _ => "主题：跟随系统"
     };
 
-    public MainViewModel(IProfileStore store, IStatusProbe probe, ICredentialService credentials, IRdpConnectionLauncher launcher, IDataExchangeService exchange)
+    public MainViewModel(
+        IProfileStore store,
+        IStatusProbe probe,
+        ICredentialService credentials,
+        IRdpConnectionLauncher launcher,
+        IDataExchangeService exchange,
+        IUpdateService updateService)
     {
         _store = store;
         _probe = probe;
         _credentials = credentials;
         _launcher = launcher;
         _exchange = exchange;
+        _updates = updateService;
         ProfilesView = CollectionViewSource.GetDefaultView(Rows);
         ProfilesView.Filter = Filter;
 
@@ -89,6 +126,8 @@ public sealed class MainViewModel : ObservableObject
         _searchDebounce.Tick += (_, _) => { _searchDebounce.Stop(); RefreshProfilesView(); };
         _autoRefreshTimer = new DispatcherTimer();
         _autoRefreshTimer.Tick += AutoRefreshTick;
+        _updateLabelResetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _updateLabelResetTimer.Tick += (_, _) => ResetUpdateLabel();
     }
 
     public async Task InitializeAsync()
@@ -113,8 +152,102 @@ public sealed class MainViewModel : ObservableObject
     {
         _autoRefreshTimer.Stop();
         _searchDebounce.Stop();
+        _updateLabelResetTimer.Stop();
         try { _refreshCts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { _updateCts?.Cancel(); } catch (ObjectDisposedException) { }
     }
+
+    public async Task<UpdateInfo?> CheckForUpdatesAsync(bool manual)
+    {
+        if (!await _updateGate.WaitAsync(0)) return null;
+
+        using var cts = new CancellationTokenSource();
+        _updateCts = cts;
+        IsCheckingForUpdates = true;
+        _updateLabelResetTimer.Stop();
+        try
+        {
+            var result = await _updates.CheckLatestAsync(CurrentVersion, cts.Token);
+            switch (result.Status)
+            {
+                case UpdateCheckStatus.UpdateAvailable:
+                    var update = result.Update!;
+                    AvailableUpdate = update;
+                    UpdateLabel = $"发现新版本 {update.VersionText}";
+                    if (!manual && string.Equals(
+                        _data.IgnoredUpdateVersion,
+                        update.VersionText,
+                        StringComparison.Ordinal))
+                        return null;
+                    return update;
+
+                case UpdateCheckStatus.UpToDate:
+                    AvailableUpdate = null;
+                    if (manual)
+                    {
+                        UpdateLabel = "当前已是最新版";
+                        Notice = $"当前版本 {CurrentVersionText} 已是最新版。";
+                        _updateLabelResetTimer.Start();
+                    }
+                    else
+                    {
+                        UpdateLabel = "检测更新";
+                    }
+                    return null;
+
+                case UpdateCheckStatus.Failed:
+                    UpdateLabel = "检测更新";
+                    if (manual)
+                        Notice = $"检查更新失败：{result.ErrorMessage}";
+                    return null;
+
+                default:
+                    throw new InvalidOperationException($"未知的更新检查状态：{result.Status}");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        finally
+        {
+            IsCheckingForUpdates = false;
+            if (ReferenceEquals(_updateCts, cts)) _updateCts = null;
+            _updateGate.Release();
+        }
+    }
+
+    public async Task IgnoreUpdateAsync(UpdateInfo update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        _data.IgnoredUpdateVersion = update.VersionText;
+        await SaveAsync();
+        Notice = $"已忽略版本 {update.VersionText}；发现更高版本时仍会提醒。";
+    }
+
+    private void ResetUpdateLabel()
+    {
+        _updateLabelResetTimer.Stop();
+        UpdateLabel = AvailableUpdate is null
+            ? "检测更新"
+            : $"发现新版本 {AvailableUpdate.VersionText}";
+    }
+
+    private static Version NormalizeVersion(Version? version)
+    {
+        version ??= new Version(1, 0);
+        return new Version(
+            Math.Max(0, version.Major),
+            Math.Max(0, version.Minor),
+            Math.Max(0, version.Build),
+            Math.Max(0, version.Revision));
+    }
+
+    private static string FormatVersion(Version version) => version.Revision > 0
+        ? version.ToString(4)
+        : version.Build > 0
+            ? version.ToString(3)
+            : version.ToString(2);
 
     /// <summary>设置自动刷新间隔（秒）并持久化；传 0 或负值表示关闭。</summary>
     public async Task SetAutoRefreshAsync(int seconds)
