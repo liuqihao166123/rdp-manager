@@ -132,30 +132,14 @@ public partial class MainWindow : Window
 
     private async Task CheckForUpdatesAndShowAsync(bool manual)
     {
+        UpdateInfo? info;
         try
         {
-            var info = await _viewModel.CheckForUpdatesAsync(manual);
-            if (info is null) return;
-
-            var updateWindow = new UpdateWindow(info, _viewModel.CurrentVersionText) { Owner = this };
-            updateWindow.ShowDialog();
-
-            switch (updateWindow.Action)
-            {
-                case UpdateWindowAction.IgnoreVersion:
-                    await _viewModel.IgnoreUpdateAsync(info);
-                    break;
-                case UpdateWindowAction.OpenReleasePage:
-                    _updateReleasePageLauncher.Open(info.ReleasePage);
-                    break;
-                case UpdateWindowAction.Later:
-                    break;
-                default:
-                    throw new InvalidOperationException($"未知的更新窗口操作：{updateWindow.Action}");
-            }
+            info = await _viewModel.CheckForUpdatesAsync(manual);
         }
         catch (OperationCanceledException)
         {
+            return;
         }
         catch (Exception ex)
         {
@@ -163,6 +147,33 @@ public partial class MainWindow : Window
             _viewModel.Notice = $"检查更新失败：{ex.Message}";
             ThemedMessageBox.Show(this, ex.Message, "检查更新失败", image: MessageBoxImage.Error,
                 primaryText: "关闭", primaryGlyph: "");
+            return;
+        }
+
+        if (info is null) return;
+
+        var updateWindow = new UpdateWindow(info, _viewModel.CurrentVersionText) { Owner = this };
+        updateWindow.ShowDialog();
+
+        switch (updateWindow.Action)
+        {
+            case UpdateWindowAction.IgnoreVersion:
+                await RunAsync(() => _viewModel.IgnoreUpdateAsync(info), "忽略版本失败");
+                break;
+            case UpdateWindowAction.OpenReleasePage:
+                await RunAsync(() =>
+                {
+                    _updateReleasePageLauncher.Open(info.ReleasePage);
+                    return Task.CompletedTask;
+                }, "打开发布页失败");
+                break;
+            case UpdateWindowAction.Later:
+                break;
+            default:
+                await RunAsync(
+                    () => Task.FromException(new InvalidOperationException($"未知的更新窗口操作：{updateWindow.Action}")),
+                    "处理更新操作失败");
+                break;
         }
     }
 

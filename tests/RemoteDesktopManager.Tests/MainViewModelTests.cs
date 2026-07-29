@@ -1,3 +1,4 @@
+using System.IO;
 using RemoteDesktopManager.App.ViewModels;
 using RemoteDesktopManager.Core.Models;
 using RemoteDesktopManager.Core.Rdp;
@@ -14,6 +15,14 @@ public sealed class MainViewModelTests
         public string? LastRecoveryNotice => null;
         public Task<AppData> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(Data);
         public Task SaveAsync(AppData data, CancellationToken cancellationToken = default) { Data = data; return Task.CompletedTask; }
+    }
+
+    private sealed class ThrowingStore : IProfileStore
+    {
+        public string? LastRecoveryNotice => null;
+        public Task<AppData> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(new AppData());
+        public Task SaveAsync(AppData data, CancellationToken cancellationToken = default) =>
+            throw new IOException("save failed");
     }
 
     private sealed class FixedProbe(OnlineStatus status) : IStatusProbe
@@ -310,6 +319,21 @@ public sealed class MainViewModelTests
         Assert.Equal(update.VersionText, store.Data.IgnoredUpdateVersion);
         Assert.Contains(update.VersionText, vm.Notice);
         Assert.Contains("更高版本", vm.Notice);
+    }
+
+    [Fact]
+    public async Task IgnoreUpdateAsync_SaveFailurePropagatesToCaller()
+    {
+        var vm = new MainViewModel(new ThrowingStore(), new FixedProbe(OnlineStatus.Online),
+            new FakeCredentialService(), new NoopLauncher(), new DataExchangeService(new RdpFileCodec()),
+            new FakeUpdateService());
+        var update = Update("2.0.0");
+
+        var exception = await Assert.ThrowsAsync<IOException>(() => vm.IgnoreUpdateAsync(update));
+
+        Assert.Equal("save failed", exception.Message);
+        Assert.Equal(update.VersionText, vm.Data.IgnoredUpdateVersion);
+        Assert.DoesNotContain("已忽略版本", vm.Notice);
     }
 
     [Fact]
