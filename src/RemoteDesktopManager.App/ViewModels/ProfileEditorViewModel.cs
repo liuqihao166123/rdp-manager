@@ -5,7 +5,7 @@ using RemoteDesktopManager.Core.Validation;
 
 namespace RemoteDesktopManager.App.ViewModels;
 
-public sealed class ProfileEditorViewModel : ObservableObject
+public sealed class ProfileEditorViewModel : ObservableObject, IDisposable
 {
     private string _tagsText;
     private string _rawPropertiesText;
@@ -53,6 +53,13 @@ public sealed class ProfileEditorViewModel : ObservableObject
             if (!SetProperty(ref _savePassword, value)) return;
             OnPropertyChanged(nameof(IsPasswordInputEnabled));
         }
+    }
+
+    /// <summary>清零内存中的密码字符数组；无论保存还是取消都必须调用。</summary>
+    public void Dispose()
+    {
+        if (_password.Length > 0) Array.Clear(_password);
+        _password = Array.Empty<char>();
     }
 
     public ProfileEditorViewModel(RemoteProfile? source, IReadOnlyList<RemoteGroup> groups, bool hadCredential)

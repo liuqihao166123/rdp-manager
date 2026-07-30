@@ -50,8 +50,16 @@ public partial class MainWindow : Window
         var hadCredential = row is not null && await _viewModel.HasCredentialAsync(row.Model.Id);
         var editorVm = new ProfileEditorViewModel(row?.Model, _viewModel.Groups, hadCredential);
         var editor = new ProfileEditorWindow(editorVm) { Owner = this };
-        if (editor.ShowDialog() == true)
-            await RunAsync(() => _viewModel.SaveProfileAsync(editorVm.Profile, editorVm.SavePassword ? editorVm.TakePassword() : null), "保存失败");
+        try
+        {
+            if (editor.ShowDialog() == true)
+                await RunAsync(() => _viewModel.SaveProfileAsync(editorVm.Profile, editorVm.SavePassword ? editorVm.TakePassword() : null), "保存失败");
+        }
+        finally
+        {
+            // 无论保存还是取消，均清零内存中的密码字符数组
+            editorVm.Dispose();
+        }
     }
 
     private async void ConnectRow_OnClick(object sender, RoutedEventArgs e) =>

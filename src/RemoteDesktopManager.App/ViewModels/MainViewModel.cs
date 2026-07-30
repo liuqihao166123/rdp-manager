@@ -132,6 +132,9 @@ public sealed class MainViewModel : ObservableObject
 
     public async Task InitializeAsync()
     {
+        // D2: 清理上次崩溃遗留的 TERMSRV/ 临时凭据（补偿 CleanupWhenExitedAsync 未能执行的撤销）
+        try { await _launcher.CleanupOrphanedCredentialsAsync(); }
+        catch { /* 启动清理尽力而为，不阻断加载 */ }
         _data = await _store.LoadAsync();
         OnPropertyChanged(nameof(AutoRefreshLabel));
         OnPropertyChanged(nameof(ThemeLabel));
@@ -459,12 +462,28 @@ public sealed class MainViewModel : ObservableObject
 
     public async Task ReplaceDataAsync(AppData data)
     {
+        // 恢复前清理现有 profile 在凭据管理器中的记录，避免孤儿凭据残留
+        var cleared = 0;
+        foreach (var profile in _data.Profiles)
+        {
+            try
+            {
+                if (await _credentials.ExistsAsync(profile.Id))
+                {
+                    await _credentials.ClearAsync(profile.Id, profile.Host, profile.Port);
+                    cleared++;
+                }
+            }
+            catch { /* 尽力清理，不阻断恢复流程 */ }
+        }
         _data = data;
         await SaveAsync();
         RebuildRows();
         ConfigureAutoRefresh();
         OnPropertyChanged(nameof(AutoRefreshLabel));
-        Notice = $"已恢复 {Rows.Count} 个远程桌面；凭据未导入。";
+        Notice = cleared > 0
+            ? $"已恢复 {Rows.Count} 个远程桌面；已清理 {cleared} 条旧凭据，新凭据未导入。"
+            : $"已恢复 {Rows.Count} 个远程桌面；凭据未导入。";
     }
 
     /// <summary>C4: batch merge - single save + single RebuildRows.</summary>

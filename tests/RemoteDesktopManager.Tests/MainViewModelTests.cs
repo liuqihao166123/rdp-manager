@@ -34,6 +34,7 @@ public sealed class MainViewModelTests
     private sealed class NoopLauncher : IRdpConnectionLauncher
     {
         public Task LaunchAsync(RemoteProfile profile, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task CleanupOrphanedCredentialsAsync() => Task.CompletedTask;
     }
 
     private sealed class ThrowOnceUpdateService : IUpdateService

@@ -21,6 +21,15 @@ public sealed class RdpFileCodec : IRdpFileCodec
         "promptcredentialonce", "alternate shell"
     };
 
+    /// <summary>
+    /// 凭据相关属性名；解析时不进入 ExtraProperties，序列化时从 ExtraProperties 中过滤掉，
+    /// 确保密码等价物不会写入 JSON、备份或再导出的 RDP 文件。
+    /// </summary>
+    private static readonly HashSet<string> CredentialKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "password", "password51", "password 51", "password50", "password 50", "savedpassword"
+    };
+
     public RemoteProfile Parse(string text, string? suggestedName = null)
     {
         var properties = ParseProperties(text);
@@ -75,7 +84,7 @@ public sealed class RdpFileCodec : IRdpFileCodec
                 PromptCredentialOnce = GetBool(properties, "promptcredentialonce", true),
                 AlternateShell = GetString(properties, "alternate shell")
             },
-            ExtraProperties = properties.Values.Where(p => !KnownKeys.Contains(p.Name)).ToList()
+            ExtraProperties = properties.Values.Where(p => !KnownKeys.Contains(p.Name) && !CredentialKeys.Contains(p.Name)).ToList()
         };
         return profile;
     }
@@ -111,7 +120,7 @@ public sealed class RdpFileCodec : IRdpFileCodec
         if (options.DesktopHeight.HasValue) lines.Add(I("desktopheight", options.DesktopHeight.Value));
 
         var extras = profile.ExtraProperties
-            .Where(p => !KnownKeys.Contains(p.Name))
+            .Where(p => !KnownKeys.Contains(p.Name) && !CredentialKeys.Contains(p.Name))
             .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.Last());
         lines.AddRange(extras);

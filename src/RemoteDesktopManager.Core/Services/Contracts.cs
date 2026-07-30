@@ -31,6 +31,11 @@ public interface ICredentialService
 public interface IRdpConnectionLauncher
 {
     Task LaunchAsync(RemoteProfile profile, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 应用启动时调用，清理上次崩溃或提前退出后残留的 TERMSRV/ 临时凭据。
+    /// </summary>
+    Task CleanupOrphanedCredentialsAsync();
 }
 
 public interface IRdpFileCodec

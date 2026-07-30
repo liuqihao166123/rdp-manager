@@ -73,6 +73,9 @@ public sealed class DataExchangeService(IRdpFileCodec codec) : IDataExchangeServ
     {
         Directory.CreateDirectory(directory);
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // F5: 预先登记目标目录已有的 .rdp 文件名，防止本次导出覆盖用户已有文件。
+        foreach (var existing in Directory.EnumerateFiles(directory, "*.rdp"))
+            usedNames.Add(Path.GetFileNameWithoutExtension(existing));
         var summary   = new List<(RemoteProfile Profile, string FileName, bool WasRenamed)>();
         foreach (var profile in profiles)
         {
