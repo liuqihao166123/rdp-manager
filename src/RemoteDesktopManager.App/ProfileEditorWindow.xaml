@@ -52,8 +52,28 @@
                         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <StackPanel Grid.ColumnSpan="3">
-                        <TextBlock Style="{StaticResource FieldLabel}" Text="名称 *"/>
-                        <TextBox Text="{Binding Profile.Name, UpdateSourceTrigger=PropertyChanged}" MaxLength="100"/>
+                        <Grid>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="名称 *"/>
+                            <TextBlock Text="{Binding NameLengthText}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,2,5"
+                                       FontSize="11">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsNameTooLong}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <TextBox Text="{Binding NameText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="连接名称"/>
+                        <TextBlock Style="{StaticResource HelpText}" Text="{Binding NameLimitMessage}"
+                                   Foreground="{DynamicResource DangerBrush}"
+                                   Visibility="{Binding IsNameTooLong, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                     </StackPanel>
                     <StackPanel Grid.Row="1" Grid.Column="0">
                         <TextBlock Style="{StaticResource FieldLabel}" Text="主机名或 IP 地址 *"/>
@@ -74,9 +94,29 @@
                                   SelectedValue="{Binding Profile.GroupId}" IsEditable="False"/>
                     </StackPanel>
                     <StackPanel Grid.Row="3" Grid.Column="2">
-                        <TextBlock Style="{StaticResource FieldLabel}" Text="标签"/>
-                        <TextBox Text="{Binding TagsText}"/>
-                        <TextBlock Style="{StaticResource HelpText}" Text="使用逗号分隔，最多 20 个。"/>
+                        <Grid>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="标签"/>
+                            <TextBlock Text="{Binding TagsCountText}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,2,5"
+                                       FontSize="11">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasTagLimitError}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <TextBox Text="{Binding TagsText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="连接标签"/>
+                        <TextBlock Style="{StaticResource HelpText}" Text="使用逗号分隔，最多 20 个，每个最多 20 个字符。"/>
+                        <TextBlock Style="{StaticResource HelpText}" Text="{Binding TagLimitMessage}"
+                                   Foreground="{DynamicResource DangerBrush}"
+                                   Visibility="{Binding HasTagLimitError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                     </StackPanel>
                     <StackPanel Grid.Row="4" Grid.ColumnSpan="3">
                         <TextBlock Style="{StaticResource FieldLabel}" Text="密码"/>

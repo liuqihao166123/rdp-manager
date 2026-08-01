@@ -15,3 +15,7 @@ installer/Output/
 .claude/
 .superpowers/
 .worktrees/
+
+# Local UI design prototype and screenshot helper (not part of the product)
+docs/ui-preview/
+scripts/capture-ui.ps1

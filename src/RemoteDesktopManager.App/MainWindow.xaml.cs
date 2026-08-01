@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Microsoft.Win32;
 using RemoteDesktopManager.App.ViewModels;
 using RemoteDesktopManager.Core.Models;
@@ -39,10 +40,74 @@ public partial class MainWindow : Window
 
     private async void NewProfile_OnClick(object sender, RoutedEventArgs e) => await OpenEditorAsync(null);
     private async void EditRow_OnClick(object sender, RoutedEventArgs e) => await OpenEditorAsync((sender as Button)?.Tag as ProfileRowViewModel);
-    private async void ProfilesGrid_OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
+
+    // ── 卡片入场动画：交错延迟由 ViewModel 计算，这里代码驱动，避免 EventTrigger 内 Binding 无法冻结 ──
+    private void Card_OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (IsFromDataGridRow(e.OriginalSource as DependencyObject) && _viewModel.SelectedProfile is not null)
-            await RunAsync(() => _viewModel.ConnectAsync(), "无法启动远程桌面");
+        if (sender is not Border card || card.DataContext is not ProfileRowViewModel row) return;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var begin = row.StaggerDelay;
+        card.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420)) { BeginTime = begin, EasingFunction = ease });
+        if (card.RenderTransform is TranslateTransform lift)
+            lift.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(460)) { BeginTime = begin, EasingFunction = ease });
+    }
+
+    /// <summary>卡片单击：普通点击单选，Ctrl 点击切换多选；双击直接连接。</summary>
+    private async void Card_OnMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not Border { DataContext: ProfileRowViewModel row }) return;
+
+        if (e.ClickCount >= 2)
+        {
+            e.Handled = true;
+            await RunAsync(() => _viewModel.ConnectAsync(row), "无法启动远程桌面");
+            return;
+        }
+
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            row.IsSelected = !row.IsSelected;
+        }
+        else
+        {
+            foreach (var other in _viewModel.Rows) other.IsSelected = false;
+            row.IsSelected = true;
+        }
+        _viewModel.SelectedProfile = row.IsSelected ? row : null;
+    }
+
+    private async void RefreshRow_OnClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as Button)?.Tag is not ProfileRowViewModel row) return;
+        await RunAsync(() => _viewModel.RefreshManyAsync([row]), "状态检测失败");
+    }
+
+    private async void DeleteRow_OnClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as Button)?.Tag is not ProfileRowViewModel row) return;
+        if (ThemedMessageBox.Show(this, $"确定删除“{row.Name}”及其应用凭据吗？此操作无法撤销。", "删除远程桌面",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, "删除", "取消", destructive: true, primaryGlyph: "") == MessageBoxResult.Yes)
+            await RunAsync(() => _viewModel.DeleteProfilesAsync([row]), "删除失败");
+    }
+
+    /// <summary>侧栏分组箭头：展开/收起成员预览，不改变当前选中的分组。</summary>
+    private void GroupChevron_OnClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: GroupFilterItem group }) return;
+        // Preview（隧道）阶段标记已处理，ListBoxItem 才不会把该分组一并选中。
+        e.Handled = true;
+        _viewModel.ToggleGroupExpansion(group);
+    }
+
+    /// <summary>点击侧栏展开的成员：切到它所在分组并选中该卡片。</summary>
+    private void GroupMember_OnClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as Button)?.Tag is not ProfileRowViewModel row) return;
+        foreach (var other in _viewModel.Rows) other.IsSelected = false;
+        row.IsSelected = true;
+        _viewModel.SelectedProfile = row;
     }
 
     private async Task OpenEditorAsync(ProfileRowViewModel? row)
@@ -265,7 +330,7 @@ public partial class MainWindow : Window
 
     private async Task ExportRdpAsync()
     {
-        var selected = ProfilesGrid.SelectedItems.Cast<ProfileRowViewModel>().ToList();
+        var selected = GetSelectedRows().ToList();
         if (selected.Count == 0 && _viewModel.SelectedProfile is not null) selected.Add(_viewModel.SelectedProfile);
         if (selected.Count == 0)
         {
@@ -280,17 +345,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private IReadOnlyList<ProfileRowViewModel> GetSelectedRows() =>
-        ProfilesGrid.SelectedItems.Cast<ProfileRowViewModel>().DistinctBy(r => r.Model.Id).ToList();
-
-    private static bool IsFromDataGridRow(DependencyObject? source)
+    /// <summary>当前多选的卡片；没有多选时回退到单个选中项。</summary>
+    private IReadOnlyList<ProfileRowViewModel> GetSelectedRows()
     {
-        while (source is not null and not DataGrid)
-        {
-            if (source is DataGridRow) return true;
-            source = VisualTreeHelper.GetParent(source);
-        }
-        return false;
+        var selected = _viewModel.Rows.Where(r => r.IsSelected).DistinctBy(r => r.Model.Id).ToList();
+        if (selected.Count == 0 && _viewModel.SelectedProfile is not null) selected.Add(_viewModel.SelectedProfile);
+        return selected;
     }
 
     private async void Window_OnPreviewKeyDown(object sender, KeyEventArgs e)
@@ -299,7 +359,11 @@ public partial class MainWindow : Window
         else if (e.Key == Key.F && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; SearchInput.Focus(); SearchInput.SelectAll(); }
         else if (e.Key == Key.F5) { e.Handled = true; await RunAsync(_viewModel.RefreshAllAsync, "状态检测失败"); }
         else if (e.Key == Key.Delete && _viewModel.SelectedProfile is not null) { e.Handled = true; DeleteProfile_OnClick(sender, e); }
-        else if (e.Key == Key.Enter && ProfilesGrid.IsKeyboardFocusWithin && _viewModel.SelectedProfile is not null) { e.Handled = true; await RunAsync(() => _viewModel.ConnectAsync(), "无法启动远程桌面"); }
+        else if (e.Key == Key.Enter && _viewModel.SelectedProfile is not null && !SearchInput.IsKeyboardFocusWithin)
+        {
+            e.Handled = true;
+            await RunAsync(() => _viewModel.ConnectAsync(), "无法启动远程桌面");
+        }
     }
 
     private async Task RunAsync(Func<Task> action, string title)

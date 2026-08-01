@@ -23,7 +23,64 @@ public sealed class ProfileEditorViewModel : ObservableObject, IDisposable
     public string CredentialActionLabel => HadCredential ? "修改已保存的密码" : "将密码安全保存到 Windows 凭据管理器";
     public bool IsPasswordInputEnabled => !HadCredential || SavePassword;
 
-    public string TagsText { get => _tagsText; set => SetProperty(ref _tagsText, value); }
+    public string NameText
+    {
+        get => Profile.Name;
+        set
+        {
+            value ??= string.Empty;
+            if (string.Equals(Profile.Name, value, StringComparison.Ordinal)) return;
+            Profile.Name = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(NameLengthText));
+            OnPropertyChanged(nameof(IsNameTooLong));
+            OnPropertyChanged(nameof(NameLimitMessage));
+        }
+    }
+
+    public string NameLengthText => $"{NameText.Length}/{ProfileValidator.MaxNameLength}";
+    public bool IsNameTooLong => NameText.Trim().Length > ProfileValidator.MaxNameLength;
+    public string NameLimitMessage => IsNameTooLong
+        ? $"连接名称最多 {ProfileValidator.MaxNameLength} 个字符，当前为 {NameText.Trim().Length} 个。"
+        : string.Empty;
+
+    public string TagsText
+    {
+        get => _tagsText;
+        set
+        {
+            if (!SetProperty(ref _tagsText, value ?? string.Empty)) return;
+            OnPropertyChanged(nameof(TagsCountText));
+            OnPropertyChanged(nameof(HasTagLimitError));
+            OnPropertyChanged(nameof(TagLimitMessage));
+        }
+    }
+
+    public string TagsCountText => $"{GetNormalizedEnteredTags().Count}/{ProfileValidator.MaxTagCount}";
+    public bool HasTagLimitError
+    {
+        get
+        {
+            var tags = GetNormalizedEnteredTags();
+            return tags.Count > ProfileValidator.MaxTagCount ||
+                   tags.Any(tag => tag.Length > ProfileValidator.MaxTagLength);
+        }
+    }
+
+    public string TagLimitMessage
+    {
+        get
+        {
+            var tags = GetNormalizedEnteredTags();
+            var messages = new List<string>();
+            if (tags.Count > ProfileValidator.MaxTagCount)
+                messages.Add($"标签最多 {ProfileValidator.MaxTagCount} 个，当前为 {tags.Count} 个。");
+            if (tags.Any(tag => tag.Length > ProfileValidator.MaxTagLength))
+                messages.Add($"每个标签最多 {ProfileValidator.MaxTagLength} 个字符。");
+            return string.Join(" ", messages);
+        }
+    }
+
     public string RawPropertiesText { get => _rawPropertiesText; set => SetProperty(ref _rawPropertiesText, value); }
 
     /// <summary>当前输入的密码字符数（不暴露明文），用于校验与判断是否有输入。</summary>
@@ -74,7 +131,7 @@ public sealed class ProfileEditorViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<string> PrepareForSave()
     {
-        Profile.Tags = ProfileValidator.NormalizeTags(TagsText.Split([',', '，', ';', '；'], StringSplitOptions.RemoveEmptyEntries));
+        Profile.Tags = GetNormalizedEnteredTags();
         try
         {
             Profile.ExtraProperties = string.IsNullOrWhiteSpace(RawPropertiesText)
@@ -90,4 +147,7 @@ public sealed class ProfileEditorViewModel : ObservableObject, IDisposable
         if (SavePassword && PasswordLength == 0) errors.Add(HadCredential ? "请输入新的密码，或取消“修改已保存的密码”。" : "请输入需要保存的密码。");
         return errors;
     }
+
+    private List<string> GetNormalizedEnteredTags() => ProfileValidator.NormalizeTags(
+        TagsText.Split([',', '，', ';', '；'], StringSplitOptions.RemoveEmptyEntries));
 }

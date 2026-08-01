@@ -38,9 +38,14 @@ public sealed class MainViewModel : ObservableObject
     private string _updateLabel = "检测更新";
     private bool _isChecking;
     private UpdateInfo? _availableUpdate;
+    private StatusFilter _statusFilter = StatusFilter.All;
+
+    /// <summary>卡片网格的状态筛选，与分组、搜索三者叠加生效。</summary>
+    private enum StatusFilter { All, Online, Offline }
 
     public ObservableCollection<ProfileRowViewModel> Rows { get; } = [];
     public ObservableCollection<GroupFilterItem> GroupFilters { get; } = [];
+
     public ICollectionView ProfilesView { get; }
 
     public string SearchText
@@ -57,7 +62,13 @@ public sealed class MainViewModel : ObservableObject
     public GroupFilterItem? SelectedGroup
     {
         get => _selectedGroup;
-        set { if (SetProperty(ref _selectedGroup, value)) RefreshProfilesView(); }
+        set
+        {
+            if (!SetProperty(ref _selectedGroup, value)) return;
+            OnPropertyChanged(nameof(ScopeTitle));
+            OnPropertyChanged(nameof(ScopeSubtitle));
+            RefreshProfilesView();
+        }
     }
     public ProfileRowViewModel? SelectedProfile { get => _selectedProfile; set => SetProperty(ref _selectedProfile, value); }
     public string Notice { get => _notice; set => SetProperty(ref _notice, value); }
@@ -66,10 +77,81 @@ public sealed class MainViewModel : ObservableObject
     public int FilteredCount => _filteredCount;
     public bool HasNoProfiles => TotalCount == 0;
     public bool HasNoFilteredProfiles => TotalCount > 0 && FilteredCount == 0;
+
+    /// <summary>网格是否有内容可显示；为 false 时由空态占位。</summary>
+    public bool HasVisibleProfiles => FilteredCount > 0;
     public int OnlineCount => _onlineCount;
     public int OfflineCount => _offlineCount;
     public IReadOnlyList<RemoteGroup> Groups => _data.Groups;
     public AppData Data => _data;
+
+    // ── 状态筛选段（三个互斥的绑定，RadioButton 直接双向绑） ──
+    public bool ShowAll
+    {
+        get => _statusFilter == StatusFilter.All;
+        set { if (value) SetStatusFilter(StatusFilter.All); }
+    }
+    public bool ShowOnlineOnly
+    {
+        get => _statusFilter == StatusFilter.Online;
+        set { if (value) SetStatusFilter(StatusFilter.Online); }
+    }
+    public bool ShowOfflineOnly
+    {
+        get => _statusFilter == StatusFilter.Offline;
+        set { if (value) SetStatusFilter(StatusFilter.Offline); }
+    }
+
+    private void SetStatusFilter(StatusFilter filter)
+    {
+        if (_statusFilter == filter) return;
+        _statusFilter = filter;
+        OnPropertyChanged(nameof(ShowAll));
+        OnPropertyChanged(nameof(ShowOnlineOnly));
+        OnPropertyChanged(nameof(ShowOfflineOnly));
+        RefreshProfilesView();
+    }
+
+    // ── 主区标题与统计卡文案 ──
+    public string ScopeTitle => SelectedGroup switch
+    {
+        null or { IsAll: true } => "全部主机",
+        var g => g.Name
+    };
+
+    public string ScopeSubtitle => SelectedGroup is null or { IsAll: true }
+        ? "集中管理 Windows 远程桌面，并快速确认目标是否在线"
+        : $"该分组共 {SelectedGroup.Count} 台主机";
+
+    public string MonitorLabel => _data.AutoRefreshSeconds > 0 ? "实时监测中" : "手动检测";
+
+    public string TotalSummary => $"{_data.Groups.Count} 个分组 · {TotalCount} 台在册";
+
+    public string AvailabilityText => TotalCount == 0
+        ? "尚无数据"
+        : $"可用率 {(int)Math.Round(OnlineCount * 100.0 / TotalCount)}%";
+
+    public string OfflineSummary => OfflineCount == 0 ? "全部可达" : "等待重试";
+
+    /// <summary>最近一次成功检测的时刻；没有任何检测结果时显示占位。</summary>
+    public string LastCheckedText
+    {
+        get
+        {
+            var latest = Rows.Select(r => r.Snapshot.CheckedAt).Where(t => t is not null).Max();
+            return latest?.ToLocalTime().ToString("HH:mm:ss") ?? "—";
+        }
+    }
+
+    public string LastCheckedSummary
+    {
+        get
+        {
+            var checked_ = Rows.Count(r => r.Snapshot.CheckedAt is not null);
+            return checked_ == 0 ? "尚无记录" : $"已检测 {checked_}/{TotalCount} 台";
+        }
+    }
+
     public string UpdateLabel { get => _updateLabel; private set => SetProperty(ref _updateLabel, value); }
     public bool IsCheckingForUpdates
     {
@@ -138,6 +220,7 @@ public sealed class MainViewModel : ObservableObject
         _data = await _store.LoadAsync();
         OnPropertyChanged(nameof(AutoRefreshLabel));
         OnPropertyChanged(nameof(ThemeLabel));
+        OnPropertyChanged(nameof(MonitorLabel));
         RebuildRows();
         Notice = _store.LastRecoveryNotice
             ?? (Rows.Count == 0 ? "还没有远程桌面，点击“新增连接”开始。" : $"已加载 {Rows.Count} 个远程桌面。");
@@ -267,6 +350,7 @@ public sealed class MainViewModel : ObservableObject
         await SaveAsync();
         ConfigureAutoRefresh();
         OnPropertyChanged(nameof(AutoRefreshLabel));
+        OnPropertyChanged(nameof(MonitorLabel));
         Notice = _data.AutoRefreshSeconds > 0 ? $"已开启自动刷新，每 {_data.AutoRefreshSeconds} 秒检测一次。" : "已关闭自动刷新。";
     }
 
@@ -543,6 +627,8 @@ public sealed class MainViewModel : ObservableObject
         var previousIsAll = SelectedGroup?.IsAll == true;
         var previousId = SelectedGroup?.Id;
         var previousWasUngrouped = SelectedGroup is { IsAll: false, Id: null };
+        var previousExpandedId = GroupFilters.FirstOrDefault(g => g.IsExpanded)?.Id;
+        var hadExpanded = GroupFilters.Any(g => g.IsExpanded);
 
         // F5: preserve status snapshots across rebuild
         var prevStatuses = Rows.ToDictionary(r => r.Model.Id, r => r.Snapshot);
@@ -562,11 +648,21 @@ public sealed class MainViewModel : ObservableObject
             .Where(p => p.GroupId.HasValue)
             .GroupBy(p => p.GroupId!.Value)
             .ToDictionary(g => g.Key, g => g.Count());
+
+        // 在线计数在 RefreshGroupOnlineCounts 里统一回填（首次构造时全为 0，探测完成后更新）
         GroupFilters.Clear();
-        GroupFilters.Add(new GroupFilterItem(null, "全部连接", true, _data.Profiles.Count, ""));
-        GroupFilters.Add(new GroupFilterItem(null, "未分组", Count: ungroupedCount, IconGlyph: ""));
+        GroupFilters.Add(new GroupFilterItem(null, "全部主机", isAll: true,
+            count: _data.Profiles.Count, accentKey: "AccentBrush"));
+        GroupFilters.Add(new GroupFilterItem(null, "未分组",
+            count: ungroupedCount, accentKey: "TextTertiaryBrush"));
+        var palette = new[] { "AccentBrush", "VioletBrush", "SuccessBrush", "WarningBrush", "DangerBrush" };
+        var paletteIndex = 0;
         foreach (var group in _data.Groups.OrderBy(g => g.Name))
-            GroupFilters.Add(new GroupFilterItem(group.Id, group.Name, Count: cntByGroup.GetValueOrDefault(group.Id), IconGlyph: ""));
+        {
+            GroupFilters.Add(new GroupFilterItem(group.Id, group.Name,
+                count: cntByGroup.GetValueOrDefault(group.Id),
+                accentKey: palette[paletteIndex++ % palette.Length]));
+        }
         SelectedGroup = previousIsAll
             ? GroupFilters[0]
             : previousId is Guid prevGid
@@ -574,9 +670,22 @@ public sealed class MainViewModel : ObservableObject
                 : previousWasUngrouped
                     ? GroupFilters.FirstOrDefault(g => !g.IsAll && g.Id is null) ?? GroupFilters[0]
                     : GroupFilters[0];
+
+        // 恢复展开状态：重建前展开的分组若仍存在则继续展开
+        if (hadExpanded)
+        {
+            var restore = GroupFilters.FirstOrDefault(g => !g.IsAll && g.Id == previousExpandedId);
+            if (restore is { CanExpand: true }) restore.IsExpanded = true;
+        }
+
         SelectedProfile = Rows.FirstOrDefault(r => r.Model.Id == selectId);
         RecountStatuses();
+        RefreshGroupOnlineCounts();
         RefreshProfilesView();
+        RefreshExpandedMembers();
+        OnPropertyChanged(nameof(ScopeTitle));
+        OnPropertyChanged(nameof(ScopeSubtitle));
+        OnPropertyChanged(nameof(TotalSummary));
     }
 
     private bool Filter(object item)
@@ -586,6 +695,13 @@ public sealed class MainViewModel : ObservableObject
         {
             if (SelectedGroup.Id is Guid id && row.Model.GroupId != id) return false;
             if (SelectedGroup.Id is null && row.Model.GroupId is not null) return false;
+        }
+        // 状态筛选：Error 与 Offline 同归"离线"，与统计卡的口径保持一致。
+        if (_statusFilter != StatusFilter.All)
+        {
+            var bucket = Bucket(row.Status);
+            if (_statusFilter == StatusFilter.Online && bucket != StatusBucket.Online) return false;
+            if (_statusFilter == StatusFilter.Offline && bucket != StatusBucket.Offline) return false;
         }
         if (string.IsNullOrWhiteSpace(_trimmedSearchText)) return true;
         var text = _trimmedSearchText;
@@ -603,12 +719,18 @@ public sealed class MainViewModel : ObservableObject
         var before = Bucket(row.Status);
         row.SetStatus(snapshot);
         var after = Bucket(row.Status);
+        // 检测时间变了，"最近检测"卡片始终要跟着更新
+        OnPropertyChanged(nameof(LastCheckedText));
+        OnPropertyChanged(nameof(LastCheckedSummary));
         if (before == after) return;
         if (before == StatusBucket.Online) _onlineCount--;
         else if (before == StatusBucket.Offline) _offlineCount--;
         if (after == StatusBucket.Online) _onlineCount++;
         else if (after == StatusBucket.Offline) _offlineCount++;
         NotifyCounts();
+        RefreshGroupOnlineCounts();
+        // 状态筛选生效时，行的可见性会随状态变化，需要重算过滤结果
+        if (_statusFilter != StatusFilter.All) RefreshProfilesView();
     }
 
     private void RecountStatuses()
@@ -627,22 +749,79 @@ public sealed class MainViewModel : ObservableObject
         _ => StatusBucket.Neither
     };
 
+    /// <summary>把各分组的在线计数回填到侧栏徽标；状态探测完成后调用。</summary>
+    private void RefreshGroupOnlineCounts()
+    {
+        var onlineByGroup = Rows.Where(r => Bucket(r.Status) == StatusBucket.Online)
+            .Where(r => r.Model.GroupId.HasValue)
+            .GroupBy(r => r.Model.GroupId!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
+        var ungroupedOnline = Rows.Count(r => r.Model.GroupId is null && Bucket(r.Status) == StatusBucket.Online);
+        var totalOnline = Rows.Count(r => Bucket(r.Status) == StatusBucket.Online);
+
+        foreach (var filter in GroupFilters)
+        {
+            filter.OnlineCount = filter switch
+            {
+                { IsAll: true } => totalOnline,
+                { Id: null } => ungroupedOnline,
+                { Id: Guid id } => onlineByGroup.GetValueOrDefault(id),
+            };
+        }
+    }
+
     private void NotifyCounts()
     {
         OnPropertyChanged(nameof(TotalCount));
         OnPropertyChanged(nameof(HasNoProfiles));
         OnPropertyChanged(nameof(HasNoFilteredProfiles));
+        OnPropertyChanged(nameof(HasVisibleProfiles));
         OnPropertyChanged(nameof(OnlineCount));
         OnPropertyChanged(nameof(OfflineCount));
+        OnPropertyChanged(nameof(AvailabilityText));
+        OnPropertyChanged(nameof(OfflineSummary));
+        OnPropertyChanged(nameof(TotalSummary));
+        OnPropertyChanged(nameof(LastCheckedText));
+        OnPropertyChanged(nameof(LastCheckedSummary));
     }
 
     private void RefreshProfilesView()
     {
         _trimmedSearchText = SearchText.Trim();
         ProfilesView.Refresh();
-        _filteredCount = ProfilesView.Cast<object>().Count();
+        var visible = ProfilesView.Cast<ProfileRowViewModel>().ToList();
+        _filteredCount = visible.Count;
+
+        // 交错入场：只对前若干张生效，避免大量主机时最后一张要等太久。
+        for (var i = 0; i < visible.Count; i++)
+            visible[i].StaggerDelay = TimeSpan.FromMilliseconds(Math.Min(i, 14) * 38);
+
         OnPropertyChanged(nameof(FilteredCount));
         OnPropertyChanged(nameof(HasNoProfiles));
         OnPropertyChanged(nameof(HasNoFilteredProfiles));
+        OnPropertyChanged(nameof(HasVisibleProfiles));
+    }
+
+    /// <summary>刷新侧栏展开分组的成员预览。</summary>
+    private void RefreshExpandedMembers()
+    {
+        foreach (var group in GroupFilters)
+        {
+            group.Members.Clear();
+            if (!group.IsExpanded) continue;
+            foreach (var row in Rows.Where(r => group.Id is Guid id ? r.Model.GroupId == id : r.Model.GroupId is null))
+                group.Members.Add(row);
+        }
+    }
+
+    /// <summary>展开指定分组（同时收起其他分组），由侧栏箭头触发。</summary>
+    public void ToggleGroupExpansion(GroupFilterItem group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        if (!group.CanExpand) return;
+        var willExpand = !group.IsExpanded;
+        foreach (var g in GroupFilters) g.IsExpanded = false;
+        group.IsExpanded = willExpand;
+        RefreshExpandedMembers();
     }
 }
