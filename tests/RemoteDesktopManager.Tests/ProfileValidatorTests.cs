@@ -42,4 +42,48 @@ public sealed class ProfileValidatorTests
         Assert.Contains(errors, error => error.Contains($"标签不能超过 {ProfileValidator.MaxTagCount}"));
         Assert.Contains(errors, error => error.Contains($"每个标签不能超过 {ProfileValidator.MaxTagLength}"));
     }
+
+    [Fact]
+    public void Validate_RejectsNotesBeyondLimit()
+    {
+        var profile = new RemoteProfile
+        {
+            Name = "连接",
+            Host = "server",
+            Notes = new string('备', ProfileValidator.MaxNotesLength + 1)
+        };
+
+        var errors = ProfileValidator.Validate(profile);
+
+        Assert.Contains(errors, error => error.Contains($"备注不能超过 {ProfileValidator.MaxNotesLength}"));
+
+        // 恰好等于上限时通过。
+        profile.Notes = new string('备', ProfileValidator.MaxNotesLength);
+        Assert.DoesNotContain(ProfileValidator.Validate(profile), error => error.Contains("备注"));
+    }
+
+    [Fact]
+    public void Validate_RejectsDesktopDimensionsOutsideBounds()
+    {
+        var profile = new RemoteProfile
+        {
+            Name = "连接",
+            Host = "server",
+            Options = new RdpOptions
+            {
+                DesktopWidth = ProfileValidator.MinDesktopDimension - 1,
+                DesktopHeight = ProfileValidator.MaxDesktopDimension + 1
+            }
+        };
+
+        var errors = ProfileValidator.Validate(profile);
+
+        Assert.Contains(errors, error => error.Contains("桌面宽度"));
+        Assert.Contains(errors, error => error.Contains("桌面高度"));
+
+        // 上下边界值本身有效。
+        profile.Options.DesktopWidth = ProfileValidator.MinDesktopDimension;
+        profile.Options.DesktopHeight = ProfileValidator.MaxDesktopDimension;
+        Assert.DoesNotContain(ProfileValidator.Validate(profile), error => error.Contains("桌面"));
+    }
 }

@@ -7,6 +7,9 @@ public static class ProfileValidator
     public const int MaxNameLength = 50;
     public const int MaxTagCount = 20;
     public const int MaxTagLength = 20;
+    public const int MaxNotesLength = 2000;
+    public const int MinDesktopDimension = 200;
+    public const int MaxDesktopDimension = 8192;
 
     public static IReadOnlyList<string> Validate(RemoteProfile profile)
     {
@@ -16,11 +19,11 @@ public static class ProfileValidator
         if (string.IsNullOrWhiteSpace(profile.Host)) errors.Add("主机地址不能为空。");
         if (profile.Host.Contains('\r') || profile.Host.Contains('\n')) errors.Add("主机地址格式无效。");
         if (profile.Port is < 1 or > 65535) errors.Add("端口必须在 1 到 65535 之间。");
-        if (profile.Notes.Length > 2000) errors.Add("备注不能超过 2000 个字符。");
+        if (profile.Notes.Length > MaxNotesLength) errors.Add($"备注不能超过 {MaxNotesLength} 个字符。");
         if (profile.Tags.Count > MaxTagCount) errors.Add($"标签不能超过 {MaxTagCount} 个。");
         if (profile.Tags.Any(tag => tag.Length > MaxTagLength)) errors.Add($"每个标签不能超过 {MaxTagLength} 个字符。");
-        if (profile.Options.DesktopWidth is < 200 or > 8192) errors.Add("桌面宽度必须在 200 到 8192 之间。");
-        if (profile.Options.DesktopHeight is < 200 or > 8192) errors.Add("桌面高度必须在 200 到 8192 之间。");
+        if (profile.Options.DesktopWidth is < MinDesktopDimension or > MaxDesktopDimension) errors.Add($"桌面宽度必须在 {MinDesktopDimension} 到 {MaxDesktopDimension} 之间。");
+        if (profile.Options.DesktopHeight is < MinDesktopDimension or > MaxDesktopDimension) errors.Add($"桌面高度必须在 {MinDesktopDimension} 到 {MaxDesktopDimension} 之间。");
         if (profile.ExtraProperties.Any(p => p.Type is not ('i' or 's' or 'b') || string.IsNullOrWhiteSpace(p.Name)))
             errors.Add("原始 RDP 属性格式无效。");
         return errors;

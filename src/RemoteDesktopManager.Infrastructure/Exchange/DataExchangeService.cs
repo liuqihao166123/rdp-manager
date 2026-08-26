@@ -44,7 +44,7 @@ public sealed class DataExchangeService(IRdpFileCodec codec) : IDataExchangeServ
         data.Profiles.RemoveAll(p => string.IsNullOrWhiteSpace(p.Host));
         var removed = before - data.Profiles.Count;
         if (removed > 0)
-            throw new InvalidDataException($"备份文件包含 {removed} 条无效连接（主机名为空），已跳过。如需继续，请检查备份文件。");
+            throw new InvalidDataException($"备份文件包含 {removed} 条无效连接（主机名为空），已中止导入。请修正备份文件后重试。");
 
         return data;
     }
