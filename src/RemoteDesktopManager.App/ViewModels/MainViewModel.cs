@@ -456,26 +456,53 @@ public sealed class MainViewModel : ObservableObject
     {
         row ??= SelectedProfile;
         if (row is null) return;
+        var previous = row.Snapshot;
         ApplyStatus(row, new StatusSnapshot(OnlineStatus.Checking, null, "正在检测…"));
-        await _probeLimit.WaitAsync(cancellationToken);
-        try { ApplyStatus(row, await _probe.ProbeAsync(row.Model.Host, row.Model.Port, cancellationToken)); }
-        finally { _probeLimit.Release(); }
+        try
+        {
+            await _probeLimit.WaitAsync(cancellationToken);
+            try { ApplyStatus(row, await _probe.ProbeAsync(row.Model.Host, row.Model.Port, cancellationToken)); }
+            finally { _probeLimit.Release(); }
+        }
+        catch (OperationCanceledException)
+        {
+            // 整批被取消时（例如仍在排队等待信号量），把行恢复为检测前状态，避免永久停留在 Checking。
+            ApplyStatus(row, previous);
+            throw;
+        }
     }
 
     public async Task RefreshManyAsync(IEnumerable<ProfileRowViewModel> rows, CancellationToken cancellationToken = default)
     {
         var selected = rows.DistinctBy(r => r.Model.Id).ToList();
         if (selected.Count == 0) return;
+        // 防重入：与批量检测共用 _refreshCts（后到者取消先到者），并链接调用方的取消。
+        try { _refreshCts?.Cancel(); } catch (ObjectDisposedException) { }
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _refreshCts = cts;
         IsBusy = true;
         Notice = selected.Count == 1 ? $"正在检测 {selected[0].Name}…" : $"正在检测 {selected.Count} 个所选连接…";
         try
         {
-            await Task.WhenAll(selected.Select(r => RefreshOneAsync(r, cancellationToken)));
+            await Task.WhenAll(selected.Select(r => RefreshOneAsync(r, cts.Token)));
             var online = selected.Count(r => r.Status == OnlineStatus.Online);
             var unavail = selected.Count(r => r.Status is OnlineStatus.Offline or OnlineStatus.Error);
             Notice = selected.Count == 1 ? $"已检测 {selected[0].Name}。" : $"所选连接检测完成：{online} 个在线，{unavail} 个不可用。";
         }
-        finally { IsBusy = false; }
+        catch (OperationCanceledException)
+        {
+            // 仍持有 _refreshCts 时才提示取消；已被后到批次取代时保持安静，避免覆盖新批次的提示。
+            if (ReferenceEquals(_refreshCts, cts)) Notice = "已取消状态检测。";
+        }
+        finally
+        {
+            // 只有未被取代的批次才复位忙状态；被取代时由后到者管理 IsBusy 与 _refreshCts。
+            if (ReferenceEquals(_refreshCts, cts))
+            {
+                IsBusy = false;
+                _refreshCts = null;
+            }
+        }
     }
 
     public Task RefreshAllAsync() => RefreshAllInternalAsync(silent: false);
