@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Microsoft.Win32;
@@ -11,6 +13,8 @@ namespace RemoteDesktopManager.App;
 
 public partial class MainWindow : Window
 {
+    private const int WmSettingChange = 0x001A;
+
     private readonly MainViewModel _viewModel;
     private readonly UpdateReleasePageLauncher _updateReleasePageLauncher = new();
     private bool _initialized;
@@ -18,9 +22,27 @@ public partial class MainWindow : Window
     public MainWindow(MainViewModel viewModel)
     {
         InitializeComponent();
-        SourceInitialized += (_, _) => App.ApplyWindowTheme(this);
+        SourceInitialized += OnSourceInitialized;
         _viewModel = viewModel;
         DataContext = viewModel;
+    }
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        App.ApplyWindowTheme(this);
+        // 监听系统主题切换（深/浅色），偏好为"跟随系统"时实时应用。
+        HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WmSettingChange
+            && string.Equals(_viewModel.Data.Theme, "System", StringComparison.Ordinal)
+            && string.Equals(Marshal.PtrToStringUni(lParam), "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+        {
+            App.ApplyThemePreference("System");
+        }
+        return IntPtr.Zero;
     }
 
     private async void Window_OnLoaded(object sender, RoutedEventArgs e)
