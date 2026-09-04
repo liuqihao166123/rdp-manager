@@ -5,7 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 通用规则
 
 - 回答问题、解决问题时，用中文回复。
-- `AGENTS.md` 记录提交信息与 PR 约定（`feat:`/`fix:`/`chore:` 前缀、UI 改动附截图、显式说明安装器与凭据/用户数据相关变更）。
+- `AGENTS.md` 是跨模块的工作约定摘要：构建命令与 `build.ps1` 陷阱、质量门槛、依赖方向、目标框架、WPF 层硬约束、测试约定、安全红线、发布版本校验、检索范围，以及提交信息与 PR 约定（`feat:`/`fix:`/`chore:` 前缀、UI 改动附截图、显式说明安装器与凭据/用户数据相关变更）。本文件则是逐模块的深度参考——**约定查 `AGENTS.md`，某个模块的具体行为与不变量查本文件**。
+- 仓库根的 `opencode.json` 通过 `instructions` 把本文件一并载入上下文（`AGENTS.md` 存在时 CLAUDE.md 不会被自动当作 fallback 加载，所以这条配置是必需的）。
 
 ## 项目概览
 
