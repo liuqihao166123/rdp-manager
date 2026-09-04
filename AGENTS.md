@@ -2,7 +2,7 @@
 
 Windows 10/11 x64 专用的本地 RDP 配置管理器（.NET 8 + WPF）。应用不实现 RDP 协议：连接时生成临时 `.rdp` 并启动系统 `mstsc.exe`。
 
-`CLAUDE.md` 是同一仓库的**深度参考**，逐模块记录了凭据双目标名、崩溃补偿、`.rdp` 编解码过滤、卡片网格不变量、主题就地改写等易踩点。改动对应模块前先读它；本文件只保留跨模块、影响工作方式的约定。
+`CLAUDE.md` 是同一仓库的**深度参考**（已由 `opencode.json` 的 `instructions` 自动加载，无需另行读取），逐模块记录了凭据双目标名、崩溃补偿、`.rdp` 编解码过滤、卡片网格不变量、主题就地改写等易踩点。本文件只保留跨模块、影响工作方式的约定，细节不在此重复。
 
 ## 环境与命令
 
@@ -27,11 +27,20 @@ Windows 10/11 x64 专用的本地 RDP 配置管理器（.NET 8 + WPF）。应用
 
 依赖方向 `App → Infrastructure → Core`（App 也直引 Core）；Core 不得引用 WPF 或 Infrastructure。新增基础设施能力：先在 `src/RemoteDesktopManager.Core/Services/Contracts.cs` 定义契约，再由 Infrastructure 实现，最后在 `App.xaml.cs`（组合根）注册。**已知例外**：`IProcessRunner` 定义在 `src/RemoteDesktopManager.Infrastructure/Rdp/RdpConnectionLauncher.cs:8`，因为签名暴露 `System.Diagnostics.Process`；再遇到签名依赖平台类型的接缝，沿用这种做法而不要把平台类型拉进 Core。
 
-`MainViewModel.cs`（约 774 行）、`MainWindow.xaml`（约 735 行）、`App.xaml`（约 476 行样式资源）是三个最大文件，改动前务必先读 `CLAUDE.md` 对应章节。
+`MainViewModel.cs`（约 850 行）、`MainWindow.xaml`（约 760 行）、`App.xaml`（约 490 行样式资源）是三个最大文件，改动前务必先读 `CLAUDE.md` 对应章节。
 
 ## 目标框架陷阱
 
 Core / Infrastructure 是 `net8.0`；App **和测试项目**都是 `net8.0-windows10.0.19041.0` 且 `UseWPF=true`。测试项目故意不用 bare `net8.0`（`WindowsCredentialServiceTests` 需要真实 Credential Store），新增测试必须保持同一 TFM。
+
+## WPF 层硬约束
+
+写新 UI 代码时最容易违反的四条（背景与其余不变量见 `CLAUDE.md`）：
+
+- **新窗口必须在 `SourceInitialized` 里调 `App.ApplyWindowTheme(this)`**（现有六个窗口无一例外），否则标题栏不跟随深色模式。弹框统一用 `ThemedMessageBox`，代码里**没有一处**直接调用 `System.Windows.MessageBox`。
+- **画刷资源一律不要在 XAML 里冻结**。主题是 `App.ApplyTheme` 就地改写资源对象实现的，`App.xaml.cs:150` 的 `SetGradient` 遇冻结画刷直接 `return`——**永久静默失效**，不会报错。
+- 卡片可见性由 `ICollectionView` 过滤谓词决定（`Rows` 始终装载全部配置）。改分组/状态/搜索任一维度都只能走 `RefreshProfilesView()`，它是**唯一重算 `_trimmedSearchText` 的地方**（`MainViewModel.cs:815`），绕过它搜索词就是旧的。
+- 校验上限集中在 `ProfileValidator` 的常量，改限制只改常量；但 `ProfileEditorWindow.xaml:133,146-147` 仍有 `MaxLength="2000"` 和"200–8192"字面量，需手工同步。
 
 ## 测试约定
 
